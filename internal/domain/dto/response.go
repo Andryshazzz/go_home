@@ -49,6 +49,12 @@ type ActiveUsersResponse struct {
 	Offset int                  `json:"offset"`
 }
 
+type TransferResponse struct {
+	ToUserID string `json:"to_user_id"`
+	Amount   string `json:"amount"`
+	Balance  string `json:"balance"`
+}
+
 type ErrorResponse struct {
 	Error   string                 `json:"error"`
 	Message string                 `json:"message"`

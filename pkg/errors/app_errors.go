@@ -83,6 +83,11 @@ var (
 		Code:     "avatar_not_found",
 		Message:  "avatar not found",
 	}
+	ErrInsufficientFunds = AppError{
+		HTTPCode: 422,
+		Code:     "insufficient_funds",
+		Message:  "insufficient funds",
+	}
 	ErrHashPassword = AppError{
 		HTTPCode: 500,
 		Code:     "password_hash_error",

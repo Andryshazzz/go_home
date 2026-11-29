@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 type RegisterUserRequest struct {
@@ -61,4 +62,10 @@ type ListActiveUsersRequest struct {
 	MaxAge int
 	Limit  int
 	Offset int
+}
+
+type TransferRequest struct {
+	FromUserID uuid.UUID
+	ToUserID   uuid.UUID
+	Amount     decimal.Decimal
 }

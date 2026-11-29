@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"go_home/internal/domain/entity"
 	apperrors "go_home/pkg/errors"
@@ -16,14 +15,6 @@ const (
 	keyPrefix      = "profile:v1:"
 	listVersionKey = keyPrefix + "list:version"
 )
-
-type Cache interface {
-	Get(ctx context.Context, key string) ([]byte, bool, error)
-	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
-	Delete(ctx context.Context, keys ...string) error
-	Incr(ctx context.Context, key string) (int64, error)
-	GetInt(ctx context.Context, key string) (int64, error)
-}
 
 type cachedUser struct {
 	ID    uuid.UUID `json:"id"`

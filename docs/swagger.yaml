@@ -130,6 +130,27 @@ definitions:
         example: eyJhbGciOiJIUzI1NiIs...
         type: string
     type: object
+  go_home_internal_domain_dto.TransferRequest:
+    properties:
+      amount:
+        example: "20.51"
+        type: string
+      to_user_id:
+        example: 0f908d11-67df-4643-bcb5-437635db0481
+        type: string
+    required:
+    - amount
+    - to_user_id
+    type: object
+  go_home_internal_domain_dto.TransferResponse:
+    properties:
+      amount:
+        type: string
+      balance:
+        type: string
+      to_user_id:
+        type: string
+    type: object
   go_home_internal_domain_dto.UpdateProfileRequest:
     properties:
       age:
@@ -590,6 +611,52 @@ paths:
       summary: Delete an avatar
       tags:
       - avatars
+  /transfers:
+    post:
+      consumes:
+      - application/json
+      description: Transfers money from the balance of the current user to the balance
+        of another user. The amount is a string with up to 2 decimal places, e.g.
+        "20.51".
+      parameters:
+      - description: Recipient and amount
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/go_home_internal_domain_dto.TransferRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.TransferResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Transfer money
+      tags:
+      - transfers
 securityDefinitions:
   BearerAuth:
     in: header

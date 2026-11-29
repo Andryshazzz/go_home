@@ -7,12 +7,15 @@ import (
 	authservice "go_home/internal/domain/services/auth"
 	avatarservice "go_home/internal/domain/services/avatar"
 	profileservice "go_home/internal/domain/services/profile"
+	transferservice "go_home/internal/domain/services/transfer"
 	authhandler "go_home/internal/endpoint/controller/http/auth"
 	avatarhandler "go_home/internal/endpoint/controller/http/avatar"
 	profilehandler "go_home/internal/endpoint/controller/http/profile"
+	transferhandler "go_home/internal/endpoint/controller/http/transfer"
 	authrepository "go_home/internal/infrastructure/repository/auth"
 	avatarrepository "go_home/internal/infrastructure/repository/avatar"
 	profilerepository "go_home/internal/infrastructure/repository/profile"
+	transferrepository "go_home/internal/infrastructure/repository/transfer"
 	httpmiddleware "go_home/internal/middleware"
 	"go_home/internal/objectstore"
 	"go_home/pkg/cache"
@@ -49,6 +52,10 @@ type Container struct {
 	avatarRepository *avatarrepository.AvatarRepository
 	avatarService    *avatarservice.AvatarService
 	avatarHandler    *avatarhandler.AvatarHTTPHandler
+
+	balanceRepository *transferrepository.TransferRepository
+	transferService   *transferservice.TransferService
+	transferHandler   *transferhandler.TransferHTTPHandler
 }
 
 func New(cfg *config.Config) *Container {
@@ -280,6 +287,7 @@ func (c *Container) getHTTPServer() (*httpserver.HTTPServer, error) {
 
 	c.getProfileHandler().RegisterRoutes(protected)
 	c.getAvatarHandler().RegisterRoutes(protected)
+	c.getTransferHandler().RegisterRoutes(protected)
 
 	c.server = server
 
@@ -387,6 +395,34 @@ func (c *Container) getAvatarHandler() *avatarhandler.AvatarHTTPHandler {
 	}
 
 	return c.avatarHandler
+}
+
+func (c *Container) getBalanceRepository() *transferrepository.TransferRepository {
+	if c.balanceRepository == nil {
+		c.balanceRepository = transferrepository.NewTransferRepository(c.getPool())
+	}
+
+	return c.balanceRepository
+}
+
+func (c *Container) getTransferService() *transferservice.TransferService {
+	if c.transferService == nil {
+		c.transferService = transferservice.NewTransferService(
+			c.getPool(),
+			c.getBalanceRepository(),
+			c.getLogger(),
+		)
+	}
+
+	return c.transferService
+}
+
+func (c *Container) getTransferHandler() *transferhandler.TransferHTTPHandler {
+	if c.transferHandler == nil {
+		c.transferHandler = transferhandler.NewTransferHTTPHandler(c.getTransferService())
+	}
+
+	return c.transferHandler
 }
 
 func (c *Container) registerSwagger(router gin.IRoutes) {
