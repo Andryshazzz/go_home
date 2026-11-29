@@ -15,6 +15,7 @@ import (
 	profilerepository "go_home/internal/infrastructure/repository/profile"
 	httpmiddleware "go_home/internal/middleware"
 	"go_home/internal/objectstore"
+	"go_home/pkg/cache"
 	"go_home/pkg/database"
 	httpserver "go_home/pkg/httpserver/server"
 	"go_home/pkg/jwt"
@@ -35,6 +36,7 @@ type Container struct {
 	server      *httpserver.HTTPServer
 	jwtService  *jwt.Service
 	objectStore *objectstore.Client
+	redis       *cache.Client
 
 	authRepository *authrepository.AuthRepository
 	authService    *authservice.AuthService
@@ -79,6 +81,13 @@ func (c *Container) Start(ctx context.Context) error {
 	c.logger.Info("object storage ready",
 		zap.String("endpoint", c.cfg.MinIO.Endpoint),
 		zap.String("bucket", c.cfg.MinIO.Bucket),
+	)
+
+	if err := c.initRedis(ctx); err != nil {
+		return fmt.Errorf("init redis: %w", err)
+	}
+	c.logger.Info("redis ready",
+		zap.String("redis_addr", c.cfg.Redis.Addr),
 	)
 
 	if err := c.initHTTPServer(); err != nil {
@@ -163,6 +172,22 @@ func (c *Container) initObjectStore(ctx context.Context) error {
 	}
 
 	c.objectStore = store
+
+	return nil
+}
+
+func (c *Container) initRedis(ctx context.Context) error {
+	client, err := cache.New(ctx, cache.Config{
+		Addr:     c.cfg.Redis.Addr,
+		Password: c.cfg.Redis.Password,
+		DB:       c.cfg.Redis.DB,
+		Timeout:  c.cfg.Redis.Timeout,
+	}, c.logger)
+	if err != nil {
+		return err
+	}
+
+	c.redis = client
 
 	return nil
 }
@@ -309,9 +334,15 @@ func (c *Container) getProfileHandler() *profilehandler.ProfileHTTPHandler {
 
 func (c *Container) getProfileService() *profileservice.ProfileService {
 	if c.profileService == nil {
+		if c.objectStore == nil || c.redis == nil {
+			panic("object store and redis must be initialized before building the HTTP server")
+		}
+
 		c.profileService = profileservice.NewProfileService(
 			c.getProfileRepository(),
 			c.objectStore,
+			c.redis,
+			c.cfg.Redis.TTL,
 		)
 	}
 

@@ -25,7 +25,7 @@ type fakeRepo struct {
 type fakeURLs struct{ err error }
 
 func newProfileService(repo ProfileRepository) *ProfileService {
-	return NewProfileService(repo, fakeURLs{})
+	return NewProfileService(repo, fakeURLs{}, newMemCache(), testTTL)
 }
 
 func (r *fakeRepo) GetUserByID(context.Context, uuid.UUID) (entity.User, error) {
@@ -190,15 +190,14 @@ func TestListActiveUsers(t *testing.T) {
 		}
 	})
 
-	t.Run("link failure keeps the user", func(t *testing.T) {
+	t.Run("link failure is an internal error", func(t *testing.T) {
 		repo := &fakeRepo{activeUsers: []entity.ActiveUser{
 			{LastAvatar: entity.Avatar{ObjectKey: "a.jpg"}},
 		}}
-		s := NewProfileService(repo, fakeURLs{err: errors.New("presign failed")})
+		s := NewProfileService(repo, fakeURLs{err: errors.New("presign failed")}, newMemCache(), testTTL)
 
-		users, err := s.ListActiveUsers(context.Background(), valid)
-		if err != nil || len(users) != 1 || users[0].LastAvatar.URL != "" {
-			t.Fatalf("expected one user with an empty url, got %+v, %v", users, err)
+		if _, err := s.ListActiveUsers(context.Background(), valid); !errors.Is(err, apperrors.ErrInternal) {
+			t.Fatalf("expected ErrInternal, got %v", err)
 		}
 	})
 

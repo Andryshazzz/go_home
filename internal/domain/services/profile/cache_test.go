@@ -1,0 +1,351 @@
+package profileservice
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"go_home/internal/domain/entity"
+	apperrors "go_home/pkg/errors"
+
+	"github.com/google/uuid"
+)
+
+const testTTL = 30 * time.Second
+
+var errRedisDown = errors.New("redis down")
+
+type memCache struct {
+	mu       sync.Mutex
+	data     map[string][]byte
+	ttls     map[string]time.Duration
+	counters map[string]int64
+	down     bool
+}
+
+func newMemCache() *memCache {
+	return &memCache{
+		data:     map[string][]byte{},
+		ttls:     map[string]time.Duration{},
+		counters: map[string]int64{},
+	}
+}
+
+func (c *memCache) Get(_ context.Context, key string) ([]byte, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.down {
+		return nil, false, errRedisDown
+	}
+	v, ok := c.data[key]
+
+	return v, ok, nil
+}
+
+func (c *memCache) Set(_ context.Context, key string, v []byte, ttl time.Duration) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.down {
+		return errRedisDown
+	}
+	c.data[key], c.ttls[key] = v, ttl
+
+	return nil
+}
+
+func (c *memCache) Delete(_ context.Context, keys ...string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.down {
+		return errRedisDown
+	}
+	for _, k := range keys {
+		delete(c.data, k)
+	}
+
+	return nil
+}
+
+func (c *memCache) Incr(_ context.Context, key string) (int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.down {
+		return 0, errRedisDown
+	}
+	c.counters[key]++
+
+	return c.counters[key], nil
+}
+
+func (c *memCache) GetInt(_ context.Context, key string) (int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.down {
+		return 0, errRedisDown
+	}
+
+	return c.counters[key], nil
+}
+
+type cacheRepo struct {
+	mu        sync.Mutex
+	getCalls  int
+	listCalls int
+	user      entity.User
+	gate      chan struct{}
+}
+
+func (r *cacheRepo) calls() (get, list int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.getCalls, r.listCalls
+}
+
+func (r *cacheRepo) GetUserByID(context.Context, uuid.UUID) (entity.User, error) {
+	r.mu.Lock()
+	r.getCalls++
+	u, gate := r.user, r.gate
+	r.mu.Unlock()
+
+	if gate != nil {
+		<-gate
+	}
+
+	return u, nil
+}
+
+func (r *cacheRepo) ListUsers(context.Context, entity.ListUsersRequest) ([]entity.User, int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listCalls++
+
+	return []entity.User{r.user}, 1, nil
+}
+
+func (r *cacheRepo) UpdateUser(_ context.Context, req entity.UpdateProfileRequest) (entity.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if req.Login != nil {
+		r.user.Login = *req.Login
+	}
+
+	return r.user, nil
+}
+
+func (r *cacheRepo) DeleteUser(context.Context, uuid.UUID) error { return nil }
+
+func (r *cacheRepo) ListActiveUsers(context.Context, entity.ListActiveUsersRequest, int) ([]entity.ActiveUser, error) {
+	return nil, nil
+}
+
+func newCachedService(repo *cacheRepo, c *memCache) *ProfileService {
+	return NewProfileService(repo, nil, c, testTTL)
+}
+
+func strPtr(s string) *string { return &s }
+
+func TestCache_ProfileIsStoredWithTTL(t *testing.T) {
+	id := uuid.New()
+	repo := &cacheRepo{user: entity.User{
+		ID: id, Login: "bobby", Email: "bob@example.com", Age: 30, Bio: "hi", PasswordHash: "secret-hash",
+	}}
+	c := newMemCache()
+	s := newCachedService(repo, c)
+
+	for range 3 {
+		user, err := s.GetMyProfile(context.Background(), id)
+		if err != nil || user.Login != "bobby" {
+			t.Fatalf("read: %+v, %v", user, err)
+		}
+	}
+
+	raw, ok := c.data[userKey(id)]
+	if !ok {
+		t.Fatal("the profile must be stored in the cache")
+	}
+
+	var stored map[string]any
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatalf("cache entry is not json: %v", err)
+	}
+
+	want := map[string]any{"id": id.String(), "login": "bobby", "email": "bob@example.com", "age": float64(30), "bio": "hi"}
+	if !reflect.DeepEqual(stored, want) {
+		t.Errorf("unexpected cache entry:\n got  %v\n want %v", stored, want)
+	}
+
+	if ttl := c.ttls[userKey(id)]; ttl != testTTL {
+		t.Errorf("ttl must be %s, got %s", testTTL, ttl)
+	}
+	if get, _ := repo.calls(); get != 1 {
+		t.Errorf("three reads must cost one database read, got %d", get)
+	}
+}
+
+func TestCache_ListIsStoredWithTTL(t *testing.T) {
+	repo := &cacheRepo{user: entity.User{ID: uuid.New(), Login: "bobby"}}
+	c := newMemCache()
+	s := newCachedService(repo, c)
+
+	for range 2 {
+		resp, err := s.ListUsers(context.Background(), entity.ListUsersRequest{Login: "bo"})
+		if err != nil || len(resp.Users) != 1 || resp.Total != 1 {
+			t.Fatalf("list: %+v, %v", resp, err)
+		}
+	}
+
+	key := listKey(0, entity.ListUsersRequest{Login: "bo", Limit: defaultLimit})
+	if _, ok := c.data[key]; !ok {
+		t.Fatalf("the list must be stored under %q, got keys %v", key, c.data)
+	}
+	if ttl := c.ttls[key]; ttl != testTTL {
+		t.Errorf("ttl must be %s, got %s", testTTL, ttl)
+	}
+	if _, list := repo.calls(); list != 1 {
+		t.Errorf("two reads must cost one database read, got %d", list)
+	}
+}
+
+func TestCache_UpdateRemovesTheEntries(t *testing.T) {
+	id := uuid.New()
+	repo := &cacheRepo{user: entity.User{ID: id, Login: "bobby"}}
+	c := newMemCache()
+	s := newCachedService(repo, c)
+	ctx := context.Background()
+
+	_, _ = s.GetMyProfile(ctx, id)
+	_, _ = s.ListUsers(ctx, entity.ListUsersRequest{})
+
+	if _, ok := c.data[userKey(id)]; !ok {
+		t.Fatal("the profile must be cached before the update")
+	}
+
+	if _, err := s.UpdateMyProfile(ctx, entity.UpdateProfileRequest{UserID: id, Login: strPtr("newlogin")}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	if _, ok := c.data[userKey(id)]; ok {
+		t.Error("the profile entry must be removed after the update")
+	}
+	if c.counters[listVersionKey] != 1 {
+		t.Errorf("the list version must be bumped, got %d", c.counters[listVersionKey])
+	}
+
+	user, _ := s.GetMyProfile(ctx, id)
+	if user.Login != "newlogin" {
+		t.Errorf("a read right after the update must see the new login, got %q", user.Login)
+	}
+
+	list, _ := s.ListUsers(ctx, entity.ListUsersRequest{})
+	if list.Users[0].Login != "newlogin" {
+		t.Errorf("the list must be refreshed after the update, got %q", list.Users[0].Login)
+	}
+}
+
+func TestCache_DeleteRemovesTheEntries(t *testing.T) {
+	id := uuid.New()
+	repo := &cacheRepo{user: entity.User{ID: id, Login: "bobby"}}
+	c := newMemCache()
+	s := newCachedService(repo, c)
+	ctx := context.Background()
+
+	_, _ = s.GetMyProfile(ctx, id)
+
+	if err := s.DeleteMyProfile(ctx, id); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, ok := c.data[userKey(id)]; ok {
+		t.Error("the profile entry must be removed after the delete")
+	}
+	if c.counters[listVersionKey] != 1 {
+		t.Error("the list version must be bumped after the delete")
+	}
+}
+
+func TestCache_ConcurrentMissesLoadOnce(t *testing.T) {
+	id := uuid.New()
+	repo := &cacheRepo{user: entity.User{ID: id, Login: "bobby"}, gate: make(chan struct{})}
+	s := newCachedService(repo, newMemCache())
+
+	const n = 50
+
+	var wg sync.WaitGroup
+	wg.Add(n)
+
+	for range n {
+		go func() {
+			defer wg.Done()
+
+			if _, err := s.GetMyProfile(context.Background(), id); err != nil {
+				t.Errorf("read: %v", err)
+			}
+		}()
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	close(repo.gate)
+	wg.Wait()
+
+	if get, _ := repo.calls(); get != 1 {
+		t.Fatalf("%d concurrent misses must produce one database read, got %d", n, get)
+	}
+}
+
+func TestCache_RedisDownFallsBackToDatabase(t *testing.T) {
+	id := uuid.New()
+	repo := &cacheRepo{user: entity.User{ID: id, Login: "bobby"}}
+	c := newMemCache()
+	c.down = true
+	s := newCachedService(repo, c)
+	ctx := context.Background()
+
+	if user, err := s.GetMyProfile(ctx, id); err != nil || user.Login != "bobby" {
+		t.Fatalf("the profile must be served without redis: %+v, %v", user, err)
+	}
+	if _, err := s.ListUsers(ctx, entity.ListUsersRequest{}); err != nil {
+		t.Fatalf("the list must be served without redis: %v", err)
+	}
+	if _, err := s.UpdateMyProfile(ctx, entity.UpdateProfileRequest{UserID: id, Login: strPtr("newlogin")}); err != nil {
+		t.Fatalf("the update must not fail because the cache is down: %v", err)
+	}
+}
+
+func TestCache_CorruptEntryIsReloaded(t *testing.T) {
+	id := uuid.New()
+	repo := &cacheRepo{user: entity.User{ID: id, Login: "bobby"}}
+	c := newMemCache()
+	c.data[userKey(id)] = []byte("{not json")
+	s := newCachedService(repo, c)
+
+	user, err := s.GetMyProfile(context.Background(), id)
+	if err != nil || user.Login != "bobby" {
+		t.Fatalf("a corrupt entry must be treated as a miss: %+v, %v", user, err)
+	}
+	if string(c.data[userKey(id)]) == "{not json" {
+		t.Error("the corrupt entry must be overwritten")
+	}
+}
+
+func TestCache_InvalidListRequestIsNotCached(t *testing.T) {
+	c := newMemCache()
+	s := newCachedService(&cacheRepo{}, c)
+
+	_, err := s.ListUsers(context.Background(), entity.ListUsersRequest{Limit: maxLimit + 1})
+	if !errors.Is(err, apperrors.ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument, got %v", err)
+	}
+	if len(c.data) != 0 {
+		t.Errorf("an invalid request must not create cache entries: %v", c.data)
+	}
+}

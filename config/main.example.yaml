@@ -27,3 +27,10 @@ minio:
   bucket: "avatars"
   use_ssl: false
   timeout: 30s
+
+redis:
+  addr: "localhost:6379"
+  password: "change-me"
+  db: 0
+  ttl: 30s
+  timeout: 300ms

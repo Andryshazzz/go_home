@@ -22,6 +22,10 @@ install-hooks:
 	git config core.hooksPath .githooks
 	chmod +x .githooks/*
 
+infra-up: db-up minio-up redis-up
+
+infra-down: db-down minio-down redis-down
+
 db-up:
 	docker compose up -d postgres
 
@@ -33,6 +37,12 @@ minio-up:
 
 minio-down:
 	docker compose down minio
+
+redis-up:
+	docker compose up -d redis
+
+redis-down:
+	docker compose down redis
 
 migrate-up:
 	@make migrate-action action=up

@@ -10,8 +10,7 @@
 2. Start PostgreSQL and apply the migrations:
 
    ```bash
-   make db-up
-   make minio-up
+   make infra-up
    make migrate-up
    ```
 

@@ -13,6 +13,7 @@ type Config struct {
 	Logger   LoggerConfig   `yaml:"logger"`
 	JWT      JWTConfig      `yaml:"jwt"`
 	MinIO    MinIOConfig    `yaml:"minio"`
+	Redis    RedisConfig    `yaml:"redis"`
 }
 
 type HTTPConfig struct {
@@ -49,6 +50,14 @@ type MinIOConfig struct {
 	Bucket    string        `yaml:"bucket" env:"MINIO_BUCKET"`
 	UseSSL    bool          `yaml:"use_ssl" env:"MINIO_USE_SSL"`
 	Timeout   time.Duration `yaml:"timeout" env:"MINIO_TIMEOUT"`
+}
+
+type RedisConfig struct {
+	Addr     string        `yaml:"addr" env:"REDIS_ADDR"`
+	Password string        `yaml:"password" env:"REDIS_PASSWORD"`
+	DB       int           `yaml:"db" env:"REDIS_DB"`
+	TTL      time.Duration `yaml:"ttl" env:"REDIS_TTL"`
+	Timeout  time.Duration `yaml:"timeout" env:"REDIS_TIMEOUT"`
 }
 
 func NewConfig(configPath string) (*Config, error) {

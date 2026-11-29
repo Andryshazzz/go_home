@@ -107,6 +107,23 @@ func (c *Config) Validate() error {
 		add("minio.timeout", "MINIO_TIMEOUT", "must be greater than zero (got %s)", c.MinIO.Timeout)
 	}
 
+	// Redis
+	if err := validateEndpoint(c.Redis.Addr); err != nil {
+		add("redis.addr", "REDIS_ADDR", "%v", err)
+	}
+	if c.Redis.Password == "" {
+		add("redis.password", "REDIS_PASSWORD", "is required (set it in the environment, not in git)")
+	}
+	if c.Redis.DB < 0 {
+		add("redis.db", "REDIS_DB", "must not be negative (got %d)", c.Redis.DB)
+	}
+	if c.Redis.TTL <= 0 {
+		add("redis.ttl", "REDIS_TTL", "must be greater than zero (got %s)", c.Redis.TTL)
+	}
+	if c.Redis.Timeout <= 0 {
+		add("redis.timeout", "REDIS_TIMEOUT", "must be greater than zero (got %s)", c.Redis.Timeout)
+	}
+
 	return errors.Join(errs...)
 }
 

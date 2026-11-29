@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7/pkg/singleflight"
 )
 
 type ProfileRepository interface {
@@ -23,11 +24,21 @@ type AvatarURLs interface {
 type ProfileService struct {
 	profileRepository ProfileRepository
 	avatarURLs        AvatarURLs
+	cache             Cache
+	ttl               time.Duration
+	flight            singleflight.Group[string, []byte]
 }
 
-func NewProfileService(profileRepository ProfileRepository, avatarURLs AvatarURLs) *ProfileService {
+func NewProfileService(
+	profileRepository ProfileRepository,
+	avatarURLs AvatarURLs,
+	cache Cache,
+	ttl time.Duration,
+) *ProfileService {
 	return &ProfileService{
 		profileRepository: profileRepository,
 		avatarURLs:        avatarURLs,
+		cache:             cache,
+		ttl:               ttl,
 	}
 }
