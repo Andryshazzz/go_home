@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"go_home/config"
+	"go_home/internal/avatarcleanup"
 	authservice "go_home/internal/domain/services/auth"
 	avatarservice "go_home/internal/domain/services/avatar"
 	profileservice "go_home/internal/domain/services/profile"
@@ -27,19 +28,22 @@ import (
 	"go_home/docs"
 
 	"github.com/gin-gonic/gin"
+	"github.com/hibiken/asynq"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 	"go.uber.org/zap"
 )
 
 type Container struct {
-	cfg         *config.Config
-	logger      *logger.Logger
-	pool        *database.ConnectionPool
-	server      *httpserver.HTTPServer
-	jwtService  *jwt.Service
-	objectStore *objectstore.Client
-	redis       *cache.Client
+	cfg            *config.Config
+	logger         *logger.Logger
+	pool           *database.ConnectionPool
+	server         *httpserver.HTTPServer
+	jwtService     *jwt.Service
+	objectStore    *objectstore.Client
+	redis          *cache.Client
+	avatarCleanup  *avatarcleanup.Module
+	cleanupService *avatarservice.CleanupService
 
 	authRepository *authrepository.AuthRepository
 	authService    *authservice.AuthService
@@ -97,10 +101,21 @@ func (c *Container) Start(ctx context.Context) error {
 		zap.String("redis_addr", c.cfg.Redis.Addr),
 	)
 
+	if err := c.initAvatarCleanup(); err != nil {
+		c.logger.Error("init avatar cleanup failed", zap.Error(err))
+		return fmt.Errorf("init avatar cleanup: %w", err)
+	}
+
 	if err := c.initHTTPServer(); err != nil {
 		c.logger.Error("init HTTP server failed", zap.Error(err))
 		return fmt.Errorf("init HTTP server: %w", err)
 	}
+
+	if err := c.avatarCleanup.Start(); err != nil {
+		c.logger.Error("start avatar cleanup failed", zap.Error(err))
+		return fmt.Errorf("start avatar cleanup: %w", err)
+	}
+	c.logger.Info("background worker started", zap.String("queue", avatarcleanup.Queue))
 
 	err := c.server.Run(ctx)
 
@@ -114,10 +129,15 @@ func (c *Container) Start(ctx context.Context) error {
 }
 
 func (c *Container) Stop() {
+	if c.avatarCleanup != nil {
+		c.avatarCleanup.Stop()
+	}
+	if c.redis != nil {
+		_ = c.redis.Close()
+	}
 	if c.pool != nil {
 		c.pool.Close()
 	}
-
 	if c.logger != nil {
 		c.logger.Close()
 	}
@@ -195,6 +215,31 @@ func (c *Container) initRedis(ctx context.Context) error {
 	}
 
 	c.redis = client
+
+	return nil
+}
+
+func (c *Container) initAvatarCleanup() error {
+	module, err := avatarcleanup.New(avatarcleanup.Config{
+		Schedule:  c.cfg.AvatarCleanup.Schedule,
+		Timezone:  c.cfg.AvatarCleanup.Timezone,
+		Retention: c.cfg.AvatarCleanup.Retention,
+		BatchSize: c.cfg.AvatarCleanup.BatchSize,
+	}, avatarcleanup.Deps{
+		Redis: asynq.RedisClientOpt{
+			Addr:     c.cfg.Redis.Addr,
+			Password: c.cfg.Redis.Password,
+			DB:       c.cfg.Redis.DB,
+		},
+		Repo:    c.getAvatarRepository(),
+		Storage: c.objectStore,
+		Log:     c.logger,
+	})
+	if err != nil {
+		return err
+	}
+
+	c.avatarCleanup = module
 
 	return nil
 }
@@ -391,7 +436,7 @@ func (c *Container) getAvatarService() *avatarservice.AvatarService {
 
 func (c *Container) getAvatarHandler() *avatarhandler.AvatarHTTPHandler {
 	if c.avatarHandler == nil {
-		c.avatarHandler = avatarhandler.NewAvatarHTTPHandler(c.getAvatarService())
+		c.avatarHandler = avatarhandler.NewAvatarHTTPHandler(c.getAvatarService(), c.getCleanupService())
 	}
 
 	return c.avatarHandler
@@ -423,6 +468,18 @@ func (c *Container) getTransferHandler() *transferhandler.TransferHTTPHandler {
 	}
 
 	return c.transferHandler
+}
+
+func (c *Container) getCleanupService() *avatarservice.CleanupService {
+	if c.cleanupService == nil {
+		if c.avatarCleanup == nil {
+			panic("avatar cleanup is not initialized: call initAvatarCleanup before building the HTTP server")
+		}
+
+		c.cleanupService = avatarservice.NewCleanupService(c.avatarCleanup.Queue, c.getLogger())
+	}
+
+	return c.cleanupService
 }
 
 func (c *Container) registerSwagger(router gin.IRoutes) {

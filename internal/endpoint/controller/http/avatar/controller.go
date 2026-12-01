@@ -26,12 +26,17 @@ type AvatarService interface {
 	Delete(ctx context.Context, userID, avatarID uuid.UUID) error
 }
 
-type AvatarHTTPHandler struct {
-	avatarService AvatarService
+type CleanupService interface {
+	EnqueueCleanup(ctx context.Context) (entity.CleanupTask, error)
 }
 
-func NewAvatarHTTPHandler(avatarService AvatarService) *AvatarHTTPHandler {
-	return &AvatarHTTPHandler{avatarService: avatarService}
+type AvatarHTTPHandler struct {
+	avatarService  AvatarService
+	cleanupService CleanupService
+}
+
+func NewAvatarHTTPHandler(avatarService AvatarService, cleanupService CleanupService) *AvatarHTTPHandler {
+	return &AvatarHTTPHandler{avatarService: avatarService, cleanupService: cleanupService}
 }
 
 func (h *AvatarHTTPHandler) RegisterRoutes(router *gin.RouterGroup) {
@@ -40,6 +45,8 @@ func (h *AvatarHTTPHandler) RegisterRoutes(router *gin.RouterGroup) {
 		avatars.POST("", h.uploadAvatar)
 		avatars.DELETE("/:id", h.deleteAvatar)
 	}
+
+	router.POST("/avatars/cleanup", h.cleanup)
 }
 
 // uploadAvatar godoc
@@ -146,6 +153,31 @@ func (h *AvatarHTTPHandler) deleteAvatar(c *gin.Context) {
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+// cleanup godoc
+// @Summary      Run the avatar cleanup now
+// @Description  Enqueues the same task the nightly scheduler runs and responds immediately. If the task is already queued or running, no duplicate is created and the status is "already_queued".
+// @Tags         avatars
+// @Produce      json
+// @Security     BearerAuth
+// @Success      202  {object}  dto.CleanupResponse
+// @Failure      401  {object}  dto.ErrorResponse
+// @Failure      500  {object}  dto.ErrorResponse
+// @Router       /avatars/cleanup [post]
+func (h *AvatarHTTPHandler) cleanup(c *gin.Context) {
+	task, err := h.cleanupService.EnqueueCleanup(c.Request.Context())
+	if err != nil {
+		httpresponse.Error(c, err)
+		return
+	}
+
+	status := "queued"
+	if task.AlreadyQueued {
+		status = "already_queued"
+	}
+
+	c.JSON(http.StatusAccepted, dto.CleanupResponse{TaskID: task.ID, Status: status})
 }
 
 func formError(err error) error {

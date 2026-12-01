@@ -34,3 +34,9 @@ redis:
   db: 0
   ttl: 30s
   timeout: 300ms
+
+avatar_cleanup:
+  schedule: "0 3 * * *"
+  timezone: "UTC"
+  retention: 168h
+  batch_size: 100 

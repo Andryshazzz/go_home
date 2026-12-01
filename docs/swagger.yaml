@@ -37,6 +37,13 @@ definitions:
       url:
         type: string
     type: object
+  go_home_internal_domain_dto.CleanupResponse:
+    properties:
+      status:
+        type: string
+      task_id:
+        type: string
+    type: object
   go_home_internal_domain_dto.ErrorResponse:
     properties:
       details:
@@ -331,6 +338,31 @@ paths:
       summary: Register a new user
       tags:
       - auth
+  /avatars/cleanup:
+    post:
+      description: Enqueues the same task the nightly scheduler runs and responds
+        immediately. If the task is already queued or running, no duplicate is created
+        and the status is "already_queued".
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.CleanupResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/go_home_internal_domain_dto.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Run the avatar cleanup now
+      tags:
+      - avatars
   /profile:
     get:
       description: Returns a paginated list of users. Optional case-insensitive search

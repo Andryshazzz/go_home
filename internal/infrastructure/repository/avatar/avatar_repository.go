@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"go_home/internal/domain/entity"
 	"go_home/pkg/database"
@@ -101,6 +102,59 @@ func (r *AvatarRepository) SoftDeleteAvatar(ctx context.Context, userID, avatarI
 	}
 	if tag.RowsAffected() == 0 {
 		return apperrors.ErrNotFoundAvatar
+	}
+
+	return nil
+}
+
+func (r *AvatarRepository) ListExpired(
+	ctx context.Context,
+	deletedBefore time.Time,
+	afterID uuid.UUID,
+	limit int,
+) ([]entity.Avatar, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.pool.OpTimeout())
+	defer cancel()
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, user_id, object_key, created_at, deleted_at
+		FROM avatars
+		WHERE deleted_at IS NOT NULL
+		  AND deleted_at < $1
+		  AND id > $2
+		ORDER BY id
+		LIMIT $3;
+	`, deletedBefore, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list expired avatars: %w", err)
+	}
+	defer rows.Close()
+
+	avatars := make([]entity.Avatar, 0, limit)
+	for rows.Next() {
+		var a entity.Avatar
+		if err := rows.Scan(&a.ID, &a.UserID, &a.ObjectKey, &a.CreatedAt, &a.DeletedAt); err != nil {
+			return nil, fmt.Errorf("scan expired avatar: %w", err)
+		}
+
+		avatars = append(avatars, a)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate expired avatars: %w", err)
+	}
+
+	return avatars, nil
+}
+
+func (r *AvatarRepository) DeleteRecord(ctx context.Context, id uuid.UUID) error {
+	ctx, cancel := context.WithTimeout(ctx, r.pool.OpTimeout())
+	defer cancel()
+
+	if _, err := r.pool.Exec(ctx,
+		`DELETE FROM avatars WHERE id = $1 AND deleted_at IS NOT NULL;`, id,
+	); err != nil {
+		return fmt.Errorf("delete avatar record: %w", err)
 	}
 
 	return nil

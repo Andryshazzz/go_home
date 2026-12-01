@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/robfig/cron/v3"
 )
 
 const minJWTSecretLen = 32
@@ -122,6 +125,22 @@ func (c *Config) Validate() error {
 	}
 	if c.Redis.Timeout <= 0 {
 		add("redis.timeout", "REDIS_TIMEOUT", "must be greater than zero (got %s)", c.Redis.Timeout)
+	}
+
+	// Avatar cleanup
+	if _, err := cron.ParseStandard(c.AvatarCleanup.Schedule); err != nil {
+		add("avatar_cleanup.schedule", "AVATAR_CLEANUP_SCHEDULE",
+			`must be a cron expression such as "0 3 * * *" (got %q): %v`, c.AvatarCleanup.Schedule, err)
+	}
+	if _, err := time.LoadLocation(c.AvatarCleanup.Timezone); err != nil {
+		add("avatar_cleanup.timezone", "AVATAR_CLEANUP_TIMEZONE",
+			"unknown time zone %q (use an IANA name such as UTC or Europe/Moscow)", c.AvatarCleanup.Timezone)
+	}
+	if c.AvatarCleanup.Retention <= 0 {
+		add("avatar_cleanup.retention", "AVATAR_CLEANUP_RETENTION", "must be greater than zero (got %s)", c.AvatarCleanup.Retention)
+	}
+	if c.AvatarCleanup.BatchSize < 1 || c.AvatarCleanup.BatchSize > 1000 {
+		add("avatar_cleanup.batch_size", "AVATAR_CLEANUP_BATCH_SIZE", "must be between 1 and 1000 (got %d)", c.AvatarCleanup.BatchSize)
 	}
 
 	return errors.Join(errs...)

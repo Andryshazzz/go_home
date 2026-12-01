@@ -8,12 +8,13 @@ import (
 )
 
 type Config struct {
-	HTTP     HTTPConfig     `yaml:"http"`
-	Postgres PostgresConfig `yaml:"postgres"`
-	Logger   LoggerConfig   `yaml:"logger"`
-	JWT      JWTConfig      `yaml:"jwt"`
-	MinIO    MinIOConfig    `yaml:"minio"`
-	Redis    RedisConfig    `yaml:"redis"`
+	HTTP          HTTPConfig          `yaml:"http"`
+	Postgres      PostgresConfig      `yaml:"postgres"`
+	Logger        LoggerConfig        `yaml:"logger"`
+	JWT           JWTConfig           `yaml:"jwt"`
+	MinIO         MinIOConfig         `yaml:"minio"`
+	Redis         RedisConfig         `yaml:"redis"`
+	AvatarCleanup AvatarCleanupConfig `yaml:"avatar_cleanup"`
 }
 
 type HTTPConfig struct {
@@ -58,6 +59,13 @@ type RedisConfig struct {
 	DB       int           `yaml:"db" env:"REDIS_DB"`
 	TTL      time.Duration `yaml:"ttl" env:"REDIS_TTL"`
 	Timeout  time.Duration `yaml:"timeout" env:"REDIS_TIMEOUT"`
+}
+
+type AvatarCleanupConfig struct {
+	Schedule  string        `yaml:"schedule" env:"AVATAR_CLEANUP_SCHEDULE"`
+	Timezone  string        `yaml:"timezone" env:"AVATAR_CLEANUP_TIMEZONE"`
+	Retention time.Duration `yaml:"retention" env:"AVATAR_CLEANUP_RETENTION"`
+	BatchSize int           `yaml:"batch_size" env:"AVATAR_CLEANUP_BATCH_SIZE"`
 }
 
 func NewConfig(configPath string) (*Config, error) {
