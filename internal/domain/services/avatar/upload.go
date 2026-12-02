@@ -15,11 +15,6 @@ import (
 	"go.uber.org/zap"
 )
 
-var allowedTypes = map[string]string{
-	"image/jpeg": ".jpg",
-	"image/png":  ".png",
-}
-
 func (s *AvatarService) Upload(ctx context.Context, req entity.UploadAvatarRequest) (entity.Avatar, error) {
 	log := s.logFor(ctx).With(zap.String("user_id", req.UserID.String()))
 
