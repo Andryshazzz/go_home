@@ -239,7 +239,7 @@ func (h *ProfileHTTPHandler) listActive(c *gin.Context) {
 		},
 	)
 	if err != nil {
-		httpresponse.BindError(c, err)
+		httpresponse.Error(c, err)
 		return
 	}
 

@@ -58,11 +58,12 @@ func (s *TransferService) Transfer(
 		switch {
 		case errors.Is(err, apperrors.ErrInsufficientFunds):
 			log.Warn("transfer rejected", zap.String("reason", "insufficient_funds"))
-
 			return entity.TransferResult{}, err
 		case errors.Is(err, apperrors.ErrNotFoundUser):
 			log.Warn("transfer rejected", zap.String("reason", "user_not_found"))
-
+			return entity.TransferResult{}, err
+		case errors.Is(err, apperrors.ErrInvalidArgument):
+			log.Warn("transfer rejected", zap.String("reason", "invalid_argument"))
 			return entity.TransferResult{}, err
 		}
 

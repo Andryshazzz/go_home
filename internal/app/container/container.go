@@ -133,7 +133,9 @@ func (c *Container) Stop() {
 		c.avatarCleanup.Stop()
 	}
 	if c.redis != nil {
-		_ = c.redis.Close()
+		if err := c.redis.Close(); err != nil {
+			c.logger.Error("close redis failed", zap.Error(err))
+		}
 	}
 	if c.pool != nil {
 		c.pool.Close()

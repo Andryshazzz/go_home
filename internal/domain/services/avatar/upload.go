@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"time"
 
 	"go_home/internal/domain/entity"
 	apperrors "go_home/pkg/errors"
+	"go_home/pkg/filetype"
 	"go_home/pkg/logger"
 
 	"github.com/google/uuid"
@@ -34,11 +33,11 @@ func (s *AvatarService) Upload(ctx context.Context, req entity.UploadAvatarReque
 		return entity.Avatar{}, apperrors.ErrFileTooLarge
 	}
 
-	contentType, err := detectContentType(req.File)
+	contentType, err := filetype.Sniff(req.File)
 	if err != nil {
 		return entity.Avatar{}, fmt.Errorf("%w: read uploaded file: %w", apperrors.ErrInternal, err)
 	}
-	ext, ok := allowedTypes[contentType]
+	ft, ok := filetype.Allowed(contentType)
 	if !ok {
 		log.Warn("avatar rejected", zap.String("reason", "unsupported_type"), zap.String("detected_type", contentType))
 		return entity.Avatar{}, apperrors.ErrUnsupportedFileType
@@ -53,7 +52,7 @@ func (s *AvatarService) Upload(ctx context.Context, req entity.UploadAvatarReque
 		return entity.Avatar{}, apperrors.ErrAvatarLimitReached
 	}
 
-	key := uuid.NewString() + ext
+	key := uuid.NewString() + ft.Ext
 
 	if err := s.storage.Put(ctx, key, req.File, req.Size, contentType); err != nil {
 		return entity.Avatar{}, fmt.Errorf("%w: store avatar: %w", apperrors.ErrInternal, err)
@@ -89,21 +88,6 @@ func (s *AvatarService) Upload(ctx context.Context, req entity.UploadAvatarReque
 	)
 
 	return avatar, nil
-}
-
-func detectContentType(f io.ReadSeeker) (string, error) {
-	buf := make([]byte, sniffLen)
-
-	n, err := io.ReadFull(f, buf)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", err
-	}
-
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return "", err
-	}
-
-	return http.DetectContentType(buf[:n]), nil
 }
 
 func (s *AvatarService) discardObject(ctx context.Context, log *logger.Logger, key string) {

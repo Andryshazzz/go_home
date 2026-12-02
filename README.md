@@ -31,9 +31,9 @@
 The project uses [golangci-lint](https://golangci-lint.run) v2 (config: `.golangci.yml`).
 
 ```bash
-make lint        # check
-make lint-fix    # check and fix what can be fixed automatically
-make fmt         # format the code
+make lint
+make lint-fix
+make fmt
 ```
 
 A pre-commit hook runs the linter before every commit. Install it once after cloning:

@@ -15,6 +15,22 @@ import (
 
 const maxConsecutiveStorageFailures = 3
 
+func logFor(ctx context.Context, base *logger.Logger) *logger.Logger {
+	if id := logger.RequestIDFromContext(ctx); id != "" {
+		return base.With(zap.String("request_id", id))
+	}
+
+	return base
+}
+
+func taskContext(ctx context.Context) context.Context {
+	if id, ok := asynq.GetTaskID(ctx); ok {
+		return logger.WithRequestID(ctx, "cleanup-"+id)
+	}
+
+	return ctx
+}
+
 type Repository interface {
 	ListExpired(ctx context.Context, deletedBefore time.Time, afterID uuid.UUID, limit int) ([]entity.Avatar, error)
 	DeleteRecord(ctx context.Context, id uuid.UUID) error
@@ -41,25 +57,15 @@ func newWorker(repo Repository, storage FileStorage, cfg Config, log *logger.Log
 }
 
 func (w *Worker) ProcessTask(ctx context.Context, _ *asynq.Task) error {
-	if id, ok := asynq.GetTaskID(ctx); ok {
-		ctx = logger.WithRequestID(ctx, "cleanup-"+id)
-	}
+	ctx = taskContext(ctx)
 
 	_, err := w.Run(ctx)
 
 	return err
 }
 
-func (w *Worker) logFor(ctx context.Context) *logger.Logger {
-	if id := logger.RequestIDFromContext(ctx); id != "" {
-		return w.log.With(zap.String("request_id", id))
-	}
-
-	return w.log
-}
-
 func (w *Worker) Run(ctx context.Context) (Result, error) {
-	log := w.logFor(ctx)
+	log := logFor(ctx, w.log)
 	cutoff := time.Now().Add(-w.retention)
 
 	log.Info("avatar cleanup started",
