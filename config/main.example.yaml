@@ -19,3 +19,24 @@ jwt:
   refresh_secret: "change-me"
   access_expiration: 15m
   refresh_expiration: 168h
+
+minio:
+  endpoint: "localhost:9000"
+  access_key: "change-me"
+  secret_key: "change-me"
+  bucket: "avatars"
+  use_ssl: false
+  timeout: 30s
+
+redis:
+  addr: "localhost:6379"
+  password: "change-me"
+  db: 0
+  ttl: 30s
+  timeout: 300ms
+
+avatar_cleanup:
+  schedule: "0 3 * * *"
+  timezone: "UTC"
+  retention: 168h
+  batch_size: 100 

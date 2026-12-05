@@ -1,0 +1,1 @@
+CREATE INDEX avatars_deleted_idx ON avatars (id) WHERE deleted_at IS NOT NULL;

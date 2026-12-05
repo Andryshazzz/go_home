@@ -1,9 +1,11 @@
 package entity
 
 import (
+	"io"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 type RegisterUserRequest struct {
@@ -47,4 +49,23 @@ type RotateSessionRequest struct {
 	OldTokenHash string
 	NewTokenHash string
 	ExpiresAt    time.Time
+}
+
+type UploadAvatarRequest struct {
+	UserID uuid.UUID
+	File   io.ReadSeeker
+	Size   int64
+}
+
+type ListActiveUsersRequest struct {
+	MinAge int
+	MaxAge int
+	Limit  int
+	Offset int
+}
+
+type TransferRequest struct {
+	FromUserID uuid.UUID
+	ToUserID   uuid.UUID
+	Amount     decimal.Decimal
 }

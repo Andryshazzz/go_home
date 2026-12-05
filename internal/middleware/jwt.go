@@ -7,15 +7,17 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"go.uber.org/zap"
 )
 
 const userIDKey = "user_id"
 
 type JWTAuth struct {
-	jwtService *jwt.JWTService
+	jwtService *jwt.Service
 }
 
-func NewJWTAuth(jwtService *jwt.JWTService) *JWTAuth {
+func NewJWTAuth(jwtService *jwt.Service) *JWTAuth {
 	return &JWTAuth{
 		jwtService: jwtService,
 	}
@@ -26,6 +28,7 @@ func (m *JWTAuth) Handle() gin.HandlerFunc {
 		authHeader := c.GetHeader("Authorization")
 
 		if authHeader == "" {
+			LoggerFromGin(c).Warn("missing authorization header")
 			httpresponse.AbortWithError(c, apperrors.ErrInvalidToken)
 
 			return
@@ -33,6 +36,7 @@ func (m *JWTAuth) Handle() gin.HandlerFunc {
 
 		parts := strings.Fields(authHeader)
 		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+			LoggerFromGin(c).Warn("malformed authorization header")
 			httpresponse.AbortWithError(c, apperrors.ErrInvalidToken)
 
 			return
@@ -40,10 +44,12 @@ func (m *JWTAuth) Handle() gin.HandlerFunc {
 
 		claims, err := m.jwtService.ParseAccess(parts[1])
 		if err != nil {
+			LoggerFromGin(c).Warn("invalid access token", zap.Error(err))
 			httpresponse.AbortWithError(c, apperrors.ErrInvalidToken)
 
 			return
 		}
+
 		c.Set(userIDKey, claims.Subject)
 		c.Next()
 	}
@@ -58,4 +64,18 @@ func GetUserID(c *gin.Context) (string, bool) {
 	userID, ok := value.(string)
 
 	return userID, ok
+}
+
+func GetUserUUID(c *gin.Context) (uuid.UUID, bool) {
+	raw, ok := GetUserID(c)
+	if !ok {
+		return uuid.Nil, false
+	}
+
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, false
+	}
+
+	return id, true
 }

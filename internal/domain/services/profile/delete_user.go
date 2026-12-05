@@ -18,5 +18,7 @@ func (s *ProfileService) DeleteMyProfile(ctx context.Context, userID uuid.UUID) 
 		return fmt.Errorf("%w: delete user: %w", apperrors.ErrInternal, err)
 	}
 
+	s.invalidate(ctx, userID)
+
 	return nil
 }
