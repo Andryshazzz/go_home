@@ -60,6 +60,11 @@ type Container struct {
 	balanceRepository *transferrepository.TransferRepository
 	transferService   *transferservice.TransferService
 	transferHandler   *transferhandler.TransferHTTPHandler
+
+	profileShutdownFn func(ctx context.Context) error
+	redisCloseFn      func() error
+	poolCloseFn       func()
+	loggerCloseFn     func()
 }
 
 func New(cfg *config.Config) *Container {
@@ -132,16 +137,45 @@ func (c *Container) Stop() {
 	if c.avatarCleanup != nil {
 		c.avatarCleanup.Stop()
 	}
-	if c.redis != nil {
-		if err := c.redis.Close(); err != nil {
+
+	profileShutdown := c.profileShutdownFn
+	if profileShutdown == nil && c.profileService != nil {
+		profileShutdown = c.profileService.Shutdown
+	}
+
+	if profileShutdown != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), c.cfg.HTTP.ShutdownTimeout)
+		if err := profileShutdown(shutdownCtx); err != nil {
+			c.logger.Error("wait profile cache loads failed", zap.Error(err))
+		}
+		cancel()
+	}
+
+	redisClose := c.redisCloseFn
+	if redisClose == nil && c.redis != nil {
+		redisClose = c.redis.Close
+	}
+
+	if redisClose != nil {
+		if err := redisClose(); err != nil {
 			c.logger.Error("close redis failed", zap.Error(err))
 		}
 	}
-	if c.pool != nil {
-		c.pool.Close()
+
+	poolClose := c.poolCloseFn
+	if poolClose == nil && c.pool != nil {
+		poolClose = c.pool.Close
 	}
-	if c.logger != nil {
-		c.logger.Close()
+	if poolClose != nil {
+		poolClose()
+	}
+
+	loggerClose := c.loggerCloseFn
+	if loggerClose == nil && c.logger != nil {
+		loggerClose = c.logger.Close
+	}
+	if loggerClose != nil {
+		loggerClose()
 	}
 }
 

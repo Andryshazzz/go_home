@@ -49,7 +49,13 @@ func (s *AvatarService) Upload(ctx context.Context, req entity.UploadAvatarReque
 
 	key := uuid.NewString() + ft.Ext
 
+	if err := s.avatarRepository.ReserveObjectKey(ctx, key); err != nil {
+		return entity.Avatar{}, fmt.Errorf("%w: reserve object key: %w", apperrors.ErrInternal, err)
+	}
+
 	if err := s.storage.Put(ctx, key, req.File, req.Size, contentType); err != nil {
+		s.discardObject(ctx, log, key)
+
 		return entity.Avatar{}, fmt.Errorf("%w: store avatar: %w", apperrors.ErrInternal, err)
 	}
 
@@ -63,7 +69,6 @@ func (s *AvatarService) Upload(ctx context.Context, req entity.UploadAvatarReque
 
 		if errors.Is(err, apperrors.ErrAvatarLimitReached) {
 			log.Warn("avatar rejected", zap.String("reason", "limit_reached_concurrent"))
-			return entity.Avatar{}, err
 		}
 
 		return entity.Avatar{}, fmt.Errorf("%w: create avatar: %w", apperrors.ErrInternal, err)
@@ -90,6 +95,14 @@ func (s *AvatarService) discardObject(ctx context.Context, log *logger.Logger, k
 	defer cancel()
 
 	if err := s.storage.Delete(cleanupCtx, key); err != nil {
-		log.Error("orphaned avatar object", zap.String("object_key", key), zap.Error(err))
+		log.Warn("avatar file not removed, the key stays reserved for the background cleanup",
+			zap.String("object_key", key), zap.Error(err))
+
+		return
+	}
+
+	if err := s.avatarRepository.ReleaseObjectKey(cleanupCtx, key); err != nil {
+		log.Warn("object key reservation not released, the background cleanup will remove it",
+			zap.String("object_key", key), zap.Error(err))
 	}
 }

@@ -57,6 +57,8 @@ func (l cachedList) toEntity() *entity.ListUsersResponse {
 
 func userKey(id uuid.UUID) string { return keyPrefix + "user:" + id.String() }
 
+func genKey(id uuid.UUID) string { return userKey(id) + ":gen" }
+
 func listKey(version int64, req entity.ListUsersRequest) string {
 	return fmt.Sprintf("%slist:%d:limit=%d:offset=%d:login=%s", keyPrefix, version, req.Limit, req.Offset, req.Login)
 }
@@ -67,14 +69,15 @@ func (s *ProfileService) invalidate(ctx context.Context, userID uuid.UUID) {
 	key := userKey(userID)
 	s.flight.Forget(key)
 
-	_ = s.cache.Delete(ctx, key)
+	_ = s.cache.Bump(ctx, genKey(userID), key)
+
 	_, _ = s.cache.Incr(ctx, listVersionKey)
 }
 
 func cachedLoad[T any](
 	ctx context.Context,
 	s *ProfileService,
-	key string,
+	key, guardKey string,
 	load func(ctx context.Context) (T, error),
 ) (T, error) {
 	var zero T
@@ -89,12 +92,35 @@ func cachedLoad[T any](
 		}
 	}
 
+	flightCall, ok := s.acquireFlight(key)
+	if !ok {
+		return zero, context.Canceled
+	}
+	defer s.releaseFlight(key, flightCall)
+
 	ch := s.flight.DoChan(key, func() ([]byte, error) {
-		loadCtx := context.WithoutCancel(ctx)
+		call, ok := s.beginFlightLoad(key)
+		if !ok {
+			return nil, context.Canceled
+		}
+		defer s.finishFlightLoad(key, call)
+
+		loadCtx := call.ctx
 
 		if cacheUp {
 			if cached, ok, err := s.cache.Get(loadCtx, key); err == nil && ok && decodes[T](cached) {
 				return cached, nil
+			}
+		}
+
+		var (
+			guard   int64
+			guarded bool
+		)
+
+		if cacheUp && guardKey != "" {
+			if g, err := s.cache.GetInt(loadCtx, guardKey); err == nil {
+				guard, guarded = g, true
 			}
 		}
 
@@ -109,7 +135,12 @@ func cachedLoad[T any](
 		}
 
 		if cacheUp {
-			_ = s.cache.Set(loadCtx, key, encoded, s.ttl)
+			switch {
+			case guardKey == "":
+				_ = s.cache.Set(loadCtx, key, encoded, s.ttl)
+			case guarded:
+				_, _ = s.cache.SetIfEquals(loadCtx, key, encoded, s.ttl, guardKey, guard)
+			}
 		}
 
 		return encoded, nil

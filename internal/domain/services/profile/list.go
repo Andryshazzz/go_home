@@ -35,7 +35,7 @@ func (s *ProfileService) ListUsers(
 		return s.loadUsers(ctx, req)
 	}
 
-	page, err := cachedLoad(ctx, s, listKey(version, req), func(ctx context.Context) (cachedList, error) {
+	page, err := cachedLoad(ctx, s, listKey(version, req), "", func(ctx context.Context) (cachedList, error) {
 		resp, err := s.loadUsers(ctx, req)
 		if err != nil {
 			return cachedList{}, err

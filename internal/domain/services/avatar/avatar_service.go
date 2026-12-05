@@ -22,6 +22,8 @@ type AvatarRepository interface {
 	CountActive(ctx context.Context, userID uuid.UUID) (int, error)
 	CreateAvatar(ctx context.Context, avatar entity.Avatar, maxActive int) (entity.Avatar, error)
 	SoftDeleteAvatar(ctx context.Context, userID, avatarID uuid.UUID) error
+	ReserveObjectKey(ctx context.Context, key string) error
+	ReleaseObjectKey(ctx context.Context, key string) error
 }
 
 type FileStorage interface {

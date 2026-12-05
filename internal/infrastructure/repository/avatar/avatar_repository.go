@@ -82,6 +82,14 @@ func (r *AvatarRepository) CreateAvatar(
 		return entity.Avatar{}, fmt.Errorf("insert avatar: %w", err)
 	}
 
+	tag, err := tx.Exec(ctx, `DELETE FROM pending_objects WHERE object_key = $1;`, avatar.ObjectKey)
+	if err != nil {
+		return entity.Avatar{}, fmt.Errorf("release object key: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return entity.Avatar{}, fmt.Errorf("object key %q is not reserved: the file may have been reclaimed", avatar.ObjectKey)
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return entity.Avatar{}, fmt.Errorf("commit tx: %w", err)
 	}
@@ -158,4 +166,64 @@ func (r *AvatarRepository) DeleteRecord(ctx context.Context, id uuid.UUID) error
 	}
 
 	return nil
+}
+
+func (r *AvatarRepository) ReserveObjectKey(ctx context.Context, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, r.pool.OpTimeout())
+	defer cancel()
+
+	if _, err := r.pool.Exec(ctx, `INSERT INTO pending_objects (object_key) VALUES ($1);`, key); err != nil {
+		return fmt.Errorf("reserve object key: %w", err)
+	}
+
+	return nil
+}
+
+func (r *AvatarRepository) ReleaseObjectKey(ctx context.Context, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, r.pool.OpTimeout())
+	defer cancel()
+
+	if _, err := r.pool.Exec(ctx, `DELETE FROM pending_objects WHERE object_key = $1;`, key); err != nil {
+		return fmt.Errorf("release object key: %w", err)
+	}
+
+	return nil
+}
+
+func (r *AvatarRepository) ListStaleReservations(
+	ctx context.Context,
+	olderThan time.Time,
+	afterKey string,
+	limit int,
+) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.pool.OpTimeout())
+	defer cancel()
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT object_key
+		FROM pending_objects
+		WHERE created_at < $1 AND object_key > $2
+		ORDER BY object_key
+		LIMIT $3;
+	`, olderThan, afterKey, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list stale reservations: %w", err)
+	}
+	defer rows.Close()
+
+	keys := make([]string, 0, limit)
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, fmt.Errorf("scan reservation: %w", err)
+		}
+
+		keys = append(keys, key)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate reservations: %w", err)
+	}
+
+	return keys, nil
 }

@@ -12,6 +12,7 @@ import (
 	"go_home/pkg/logger"
 
 	"github.com/google/uuid"
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 )
 
@@ -23,16 +24,25 @@ var (
 )
 
 type fakeRepo struct {
-	avatars   map[uuid.UUID]entity.Avatar
-	listCalls int
-	gotCutoff time.Time
+	avatars      map[uuid.UUID]entity.Avatar
+	reservations map[string]time.Time
 
-	listErr   error
-	deleteErr map[uuid.UUID]error
+	avatarListCalls      int
+	reservationListCalls int
+	gotCutoff            time.Time
+
+	listErr    error
+	deleteErr  map[uuid.UUID]error
+	releaseErr map[string]error
 }
 
-func (r *fakeRepo) ListExpired(_ context.Context, before time.Time, afterID uuid.UUID, limit int) ([]entity.Avatar, error) {
-	r.listCalls++
+func (r *fakeRepo) ListExpired(
+	_ context.Context,
+	before time.Time,
+	afterID uuid.UUID,
+	limit int,
+) ([]entity.Avatar, error) {
+	r.avatarListCalls++
 	r.gotCutoff = before
 
 	if r.listErr != nil {
@@ -66,6 +76,40 @@ func (r *fakeRepo) DeleteRecord(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
+func (r *fakeRepo) ListStaleReservations(
+	_ context.Context,
+	olderThan time.Time,
+	afterKey string,
+	limit int,
+) ([]string, error) {
+	r.reservationListCalls++
+
+	var keys []string
+	for key, at := range r.reservations {
+		if at.Before(olderThan) && key > afterKey {
+			keys = append(keys, key)
+		}
+	}
+
+	sort.Strings(keys)
+
+	if len(keys) > limit {
+		keys = keys[:limit]
+	}
+
+	return keys, nil
+}
+
+func (r *fakeRepo) ReleaseObjectKey(_ context.Context, key string) error {
+	if err := r.releaseErr[key]; err != nil {
+		return err
+	}
+
+	delete(r.reservations, key)
+
+	return nil
+}
+
 type fakeStorage struct {
 	objects     map[string]bool
 	down        bool
@@ -90,11 +134,20 @@ type fixture struct {
 }
 
 func newFixture(batch int) *fixture {
-	repo := &fakeRepo{avatars: map[uuid.UUID]entity.Avatar{}, deleteErr: map[uuid.UUID]error{}}
+	repo := &fakeRepo{
+		avatars:      map[uuid.UUID]entity.Avatar{},
+		reservations: map[string]time.Time{},
+		deleteErr:    map[uuid.UUID]error{},
+		releaseErr:   map[string]error{},
+	}
 	storage := &fakeStorage{objects: map[string]bool{}}
 	cfg := Config{Retention: 7 * day, BatchSize: batch}
 
-	return &fixture{repo, storage, newWorker(repo, storage, cfg, &logger.Logger{Logger: zap.NewNop()})}
+	return &fixture{
+		repo:    repo,
+		storage: storage,
+		worker:  newWorker(repo, storage, cfg, &logger.Logger{Logger: zap.NewNop()}),
+	}
 }
 
 func (f *fixture) add(deletedAgo time.Duration, withFile bool) entity.Avatar {
@@ -113,8 +166,20 @@ func (f *fixture) add(deletedAgo time.Duration, withFile bool) entity.Avatar {
 	return a
 }
 
+func (f *fixture) reserve(age time.Duration, withFile bool) string {
+	key := uuid.NewString() + ".jpg"
+	f.repo.reservations[key] = time.Now().Add(-age)
+
+	if withFile {
+		f.storage.objects[key] = true
+	}
+
+	return key
+}
+
 func (f *fixture) hasRecord(a entity.Avatar) bool { _, ok := f.repo.avatars[a.ID]; return ok }
 func (f *fixture) hasFile(a entity.Avatar) bool   { return f.storage.objects[a.ObjectKey] }
+func (f *fixture) hasReservation(key string) bool { _, ok := f.repo.reservations[key]; return ok }
 
 func TestRun_OnlyTheExpiredAvatarDisappears(t *testing.T) {
 	f := newFixture(100)
@@ -239,8 +304,8 @@ func TestRun_ProcessesAllBatches(t *testing.T) {
 	if err != nil || res.Purged != 5 {
 		t.Fatalf("expected 5 purged, got %+v, %v", res, err)
 	}
-	if f.repo.listCalls != 3 {
-		t.Errorf("5 avatars in batches of 2 are 3 queries, got %d", f.repo.listCalls)
+	if f.repo.avatarListCalls != 3 {
+		t.Errorf("5 avatars in batches of 2 are 3 queries, got %d", f.repo.avatarListCalls)
 	}
 }
 
@@ -294,6 +359,221 @@ func TestRun_CancelledContextStopsTheRun(t *testing.T) {
 	if !f.hasRecord(a) || !f.hasFile(a) {
 		t.Error("an interrupted run must not remove anything")
 	}
+}
+
+func TestRun_CancelledContextSkipsTheSecondPass(t *testing.T) {
+	f := newFixture(100)
+	f.add(9*day, true)
+	key := f.reserve(2*time.Hour, true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, _ = f.worker.Run(ctx)
+
+	if f.repo.reservationListCalls != 0 {
+		t.Error("the reservations must not be read after the shutdown started")
+	}
+	if !f.hasReservation(key) || !f.storage.objects[key] {
+		t.Error("an interrupted run must not touch the abandoned uploads either")
+	}
+}
+
+func TestRun_AbandonedUploadIsRemoved(t *testing.T) {
+	f := newFixture(100)
+	stale := f.reserve(2*time.Hour, true)
+	fresh := f.reserve(5*time.Minute, true)
+
+	res, err := f.worker.Run(context.Background())
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if res.OrphansFound != 1 || res.OrphansPurged != 1 || res.OrphansFailed != 0 {
+		t.Errorf("unexpected result: %+v", res)
+	}
+	if f.hasReservation(stale) || f.storage.objects[stale] {
+		t.Error("the file and the reservation of an abandoned upload must be removed")
+	}
+	if !f.hasReservation(fresh) || !f.storage.objects[fresh] {
+		t.Error("a recent reservation belongs to an upload that may still be running and must stay")
+	}
+}
+
+func TestRun_ReservationGracePeriod(t *testing.T) {
+	f := newFixture(100)
+	justInside := f.reserve(pendingGrace-time.Minute, true)
+	justOutside := f.reserve(pendingGrace+time.Minute, true)
+
+	if _, err := f.worker.Run(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if !f.hasReservation(justInside) || !f.storage.objects[justInside] {
+		t.Error("a reservation younger than the grace period must stay")
+	}
+	if f.hasReservation(justOutside) || f.storage.objects[justOutside] {
+		t.Error("a reservation older than the grace period must be removed")
+	}
+}
+
+func TestRun_AbandonedUploadWhileStorageIsDown(t *testing.T) {
+	f := newFixture(100)
+	key := f.reserve(2*time.Hour, true)
+	f.storage.down = true
+
+	res, err := f.worker.Run(context.Background())
+	if !errors.Is(err, errStorageDown) {
+		t.Fatalf("expected the storage error, got %v", err)
+	}
+	if res.OrphansPurged != 0 || res.OrphansFailed != 1 {
+		t.Errorf("unexpected result: %+v", res)
+	}
+	if !f.hasReservation(key) || !f.storage.objects[key] {
+		t.Fatal("while the storage is down the key must stay: it is the only trace of the file")
+	}
+
+	f.storage.down = false
+
+	if _, err := f.worker.Run(context.Background()); err != nil {
+		t.Fatalf("the next run must finish the job: %v", err)
+	}
+	if f.hasReservation(key) || f.storage.objects[key] {
+		t.Error("after the storage is back the file and the reservation must be removed")
+	}
+}
+
+func TestRun_StorageOutageStopsTheSecondPassToo(t *testing.T) {
+	f := newFixture(100)
+
+	var keys []string
+	for range 5 {
+		keys = append(keys, f.reserve(2*time.Hour, true))
+	}
+
+	f.storage.down = true
+
+	res, err := f.worker.Run(context.Background())
+	if !errors.Is(err, errStorageDown) {
+		t.Fatalf("expected the storage error, got %v", err)
+	}
+	if res.OrphansFailed != maxConsecutiveStorageFailures {
+		t.Errorf("the pass must stop after %d consecutive failures, got %+v", maxConsecutiveStorageFailures, res)
+	}
+	for _, key := range keys {
+		if !f.hasReservation(key) {
+			t.Fatal("no reservation may be released while the storage is down")
+		}
+	}
+}
+
+func TestRun_AbandonedUploadWithoutFile(t *testing.T) {
+	f := newFixture(100)
+	key := f.reserve(2*time.Hour, false)
+
+	if _, err := f.worker.Run(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if f.hasReservation(key) {
+		t.Error("the reservation of a file that does not exist must be removed")
+	}
+}
+
+func TestRun_AbandonedUploadsProcessAllBatches(t *testing.T) {
+	f := newFixture(2)
+	for range 5 {
+		f.reserve(2*time.Hour, true)
+	}
+
+	res, err := f.worker.Run(context.Background())
+	if err != nil || res.OrphansPurged != 5 {
+		t.Fatalf("expected 5 purged, got %+v, %v", res, err)
+	}
+	if f.repo.reservationListCalls != 3 {
+		t.Errorf("5 reservations in batches of 2 are 3 queries, got %d", f.repo.reservationListCalls)
+	}
+}
+
+func TestRun_StuckReservationDoesNotBlockTheRest(t *testing.T) {
+	f := newFixture(2)
+	stuck := f.reserve(2*time.Hour, true)
+	f.repo.releaseErr[stuck] = errDBFailure
+
+	var others []string
+	for range 3 {
+		others = append(others, f.reserve(2*time.Hour, true))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	res, err := f.worker.Run(ctx)
+	if err == nil || res.OrphansFailed != 1 || res.OrphansPurged != 3 {
+		t.Fatalf("expected 3 purged and 1 failed, got %+v, %v", res, err)
+	}
+	for _, key := range others {
+		if f.hasReservation(key) {
+			t.Error("the other reservations must be released")
+		}
+	}
+	if !f.hasReservation(stuck) {
+		t.Error("the stuck reservation stays for the next run")
+	}
+}
+
+func TestRun_BothPassesReportSeparately(t *testing.T) {
+	f := newFixture(100)
+	f.add(9*day, true)
+	f.reserve(2*time.Hour, true)
+
+	res, err := f.worker.Run(context.Background())
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	want := Result{Found: 1, Purged: 1, OrphansFound: 1, OrphansPurged: 1}
+	if res != want {
+		t.Errorf("got %+v, want %+v", res, want)
+	}
+}
+
+func TestRun_BothPassesRunEvenWhenTheFirstFails(t *testing.T) {
+	f := newFixture(100)
+	f.repo.listErr = errDBFailure
+	key := f.reserve(2*time.Hour, true)
+
+	if _, err := f.worker.Run(context.Background()); !errors.Is(err, errDBFailure) {
+		t.Fatalf("expected the database error, got %v", err)
+	}
+	if f.hasReservation(key) {
+		t.Error("the second pass must still remove the abandoned upload")
+	}
+}
+
+func TestProcessTask(t *testing.T) {
+	task := asynq.NewTask(TypeCleanup, nil)
+
+	t.Run("success", func(t *testing.T) {
+		f := newFixture(100)
+		a := f.add(9*day, true)
+
+		if err := f.worker.ProcessTask(context.Background(), task); err != nil {
+			t.Fatalf("process task: %v", err)
+		}
+		if f.hasRecord(a) {
+			t.Error("the task must run the cleanup")
+		}
+	})
+
+	t.Run("an error is returned so that asynq retries the task", func(t *testing.T) {
+		f := newFixture(100)
+		f.add(9*day, true)
+		f.repo.listErr = errDBFailure
+
+		if err := f.worker.ProcessTask(context.Background(), task); !errors.Is(err, errDBFailure) {
+			t.Fatalf("expected the database error, got %v", err)
+		}
+	})
 }
 
 func TestConfigValidate(t *testing.T) {

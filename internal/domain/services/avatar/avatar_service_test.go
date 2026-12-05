@@ -21,14 +21,31 @@ import (
 )
 
 type fakeRepo struct {
-	avatars map[uuid.UUID]entity.Avatar
+	avatars      map[uuid.UUID]entity.Avatar
+	reservations map[string]bool
 
-	createErr error
-	deleteErr error
+	createErr  error
+	deleteErr  error
+	reserveErr error
 }
 
 func newFakeRepo() *fakeRepo {
-	return &fakeRepo{avatars: map[uuid.UUID]entity.Avatar{}}
+	return &fakeRepo{avatars: map[uuid.UUID]entity.Avatar{}, reservations: map[string]bool{}}
+}
+
+func (r *fakeRepo) ReserveObjectKey(_ context.Context, key string) error {
+	if r.reserveErr != nil {
+		return r.reserveErr
+	}
+	r.reservations[key] = true
+
+	return nil
+}
+
+func (r *fakeRepo) ReleaseObjectKey(_ context.Context, key string) error {
+	delete(r.reservations, key)
+
+	return nil
 }
 
 func (r *fakeRepo) activeCount(userID uuid.UUID) int {

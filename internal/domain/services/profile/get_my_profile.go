@@ -11,7 +11,7 @@ import (
 )
 
 func (s *ProfileService) GetMyProfile(ctx context.Context, userID uuid.UUID) (entity.User, error) {
-	cu, err := cachedLoad(ctx, s, userKey(userID), func(ctx context.Context) (cachedUser, error) {
+	cu, err := cachedLoad(ctx, s, userKey(userID), genKey(userID), func(ctx context.Context) (cachedUser, error) {
 		user, err := s.loadUser(ctx, userID)
 		if err != nil {
 			return cachedUser{}, err

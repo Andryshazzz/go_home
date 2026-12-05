@@ -2,6 +2,7 @@ package avatarcleanup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,27 +14,16 @@ import (
 	"go.uber.org/zap"
 )
 
-const maxConsecutiveStorageFailures = 3
-
-func logFor(ctx context.Context, base *logger.Logger) *logger.Logger {
-	if id := logger.RequestIDFromContext(ctx); id != "" {
-		return base.With(zap.String("request_id", id))
-	}
-
-	return base
-}
-
-func taskContext(ctx context.Context) context.Context {
-	if id, ok := asynq.GetTaskID(ctx); ok {
-		return logger.WithRequestID(ctx, "cleanup-"+id)
-	}
-
-	return ctx
-}
+const (
+	maxConsecutiveStorageFailures = 3
+	pendingGrace                  = time.Hour
+)
 
 type Repository interface {
 	ListExpired(ctx context.Context, deletedBefore time.Time, afterID uuid.UUID, limit int) ([]entity.Avatar, error)
 	DeleteRecord(ctx context.Context, id uuid.UUID) error
+	ListStaleReservations(ctx context.Context, olderThan time.Time, afterKey string, limit int) ([]string, error)
+	ReleaseObjectKey(ctx context.Context, key string) error
 }
 
 type FileStorage interface {
@@ -41,7 +31,8 @@ type FileStorage interface {
 }
 
 type Result struct {
-	Found, Purged, Failed int
+	Found, Purged, Failed                      int
+	OrphansFound, OrphansPurged, OrphansFailed int
 }
 
 type Worker struct {
@@ -57,22 +48,44 @@ func newWorker(repo Repository, storage FileStorage, cfg Config, log *logger.Log
 }
 
 func (w *Worker) ProcessTask(ctx context.Context, _ *asynq.Task) error {
-	ctx = taskContext(ctx)
+	if id, ok := asynq.GetTaskID(ctx); ok {
+		ctx = logger.WithRequestID(ctx, "cleanup-"+id)
+	}
 
 	_, err := w.Run(ctx)
 
 	return err
 }
 
+func (w *Worker) logFor(ctx context.Context) *logger.Logger {
+	if id := logger.RequestIDFromContext(ctx); id != "" {
+		return w.log.With(zap.String("request_id", id))
+	}
+
+	return w.log
+}
+
 func (w *Worker) Run(ctx context.Context) (Result, error) {
-	log := logFor(ctx, w.log)
-	cutoff := time.Now().Add(-w.retention)
+	log := w.logFor(ctx)
 
 	log.Info("avatar cleanup started",
-		zap.Time("deleted_before", cutoff),
 		zap.Duration("retention", w.retention),
+		zap.Duration("reservation_grace", pendingGrace),
 	)
 
+	res, avatarsErr := w.purgeAvatars(ctx, log, time.Now().Add(-w.retention))
+	orphansErr := w.purgeStaleReservations(ctx, log, &res)
+
+	log.Info("avatar cleanup finished",
+		zap.Int("found", res.Found), zap.Int("purged", res.Purged), zap.Int("failed", res.Failed),
+		zap.Int("orphans_found", res.OrphansFound), zap.Int("orphans_purged", res.OrphansPurged),
+		zap.Int("orphans_failed", res.OrphansFailed),
+	)
+
+	return res, errors.Join(avatarsErr, orphansErr)
+}
+
+func (w *Worker) purgeAvatars(ctx context.Context, log *logger.Logger, cutoff time.Time) (Result, error) {
 	var (
 		res         Result
 		afterID     uuid.UUID
@@ -140,12 +153,87 @@ func (w *Worker) Run(ctx context.Context) (Result, error) {
 		}
 	}
 
-	log.Info("avatar cleanup finished",
-		zap.Int("found", res.Found), zap.Int("purged", res.Purged), zap.Int("failed", res.Failed))
-
 	if res.Failed > 0 {
 		return res, fmt.Errorf("%d of %d expired avatars were not removed", res.Failed, res.Found)
 	}
 
 	return res, nil
+}
+
+func (w *Worker) purgeStaleReservations(ctx context.Context, log *logger.Logger, res *Result) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	var (
+		cutoff         = time.Now().Add(-pendingGrace)
+		afterKey       string
+		storageFail    int
+		lastStorageErr error
+	)
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		keys, err := w.repo.ListStaleReservations(ctx, cutoff, afterKey, w.batchSize)
+		if err != nil {
+			log.Error("avatar cleanup failed: cannot list stale reservations", zap.Error(err))
+
+			return fmt.Errorf("list stale reservations: %w", err)
+		}
+
+		for _, key := range keys {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+
+			afterKey = key
+			res.OrphansFound++
+
+			if err := w.storage.Delete(ctx, key); err != nil {
+				res.OrphansFailed++
+				storageFail++
+				lastStorageErr = err
+
+				log.Warn("orphaned file not removed, the reservation is kept for the next run",
+					zap.String("object_key", key), zap.Error(err))
+
+				if storageFail >= maxConsecutiveStorageFailures {
+					return fmt.Errorf("storage unavailable: %w", err)
+				}
+
+				continue
+			}
+
+			storageFail = 0
+
+			if err := w.repo.ReleaseObjectKey(ctx, key); err != nil {
+				res.OrphansFailed++
+
+				log.Warn("reservation not released, it will be retried next time",
+					zap.String("object_key", key), zap.Error(err))
+
+				continue
+			}
+
+			res.OrphansPurged++
+
+			log.Info("orphaned avatar file removed", zap.String("object_key", key))
+		}
+
+		if len(keys) < w.batchSize {
+			break
+		}
+	}
+
+	if res.OrphansFailed > 0 {
+		return errors.Join(
+			fmt.Errorf("%d of %d orphaned files were not removed", res.OrphansFailed, res.OrphansFound),
+			lastStorageErr,
+		)
+	}
+
+	return nil
 }

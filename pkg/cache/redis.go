@@ -155,3 +155,54 @@ func (c *Client) GetInt(ctx context.Context, key string) (int64, error) {
 
 	return n, nil
 }
+
+func (c *Client) SetIfEquals(
+	ctx context.Context,
+	key string,
+	value []byte,
+	ttl time.Duration,
+	guardKey string,
+	guardValue int64,
+) (bool, error) {
+	log := c.logFor(ctx)
+
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	res, err := setIfEquals.Run(ctx, c.rdb, []string{key, guardKey}, value, guardValue, ttl.Milliseconds()).Int()
+	if err != nil {
+		log.Warn("cache write failed", zap.String("key", key), zap.Error(err))
+
+		return false, fmt.Errorf("redis conditional set %q: %w", key, err)
+	}
+
+	if res == 0 {
+		log.Info("cache fill rejected: the entry was invalidated while it was being loaded",
+			zap.String("key", key), zap.String("guard", guardKey))
+
+		return false, nil
+	}
+
+	log.Debug("cache set", zap.String("key", key), zap.Duration("ttl", ttl))
+
+	return true, nil
+}
+
+func (c *Client) Bump(ctx context.Context, guardKey string, keys ...string) error {
+	log := c.logFor(ctx)
+
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	all := append([]string{guardKey}, keys...)
+
+	if err := bump.Run(ctx, c.rdb, all, time.Hour.Milliseconds()).Err(); err != nil {
+		log.Warn("cache invalidation failed, entries expire by TTL", zap.Strings("keys", keys), zap.Error(err))
+
+		return fmt.Errorf("redis bump %q: %w", guardKey, err)
+	}
+
+	log.Debug("cache invalidated", zap.String("guard", guardKey), zap.Strings("keys", keys))
+
+	return nil
+}
