@@ -13,7 +13,7 @@ return 1
 
 var bump = redis.NewScript(`
 redis.call('INCR', KEYS[1])
-redis.call('PEXPIRE', KEYS[1], ARGV[1])
+redis.call('PERSIST', KEYS[1])
 if #KEYS > 1 then
   redis.call('DEL', unpack(KEYS, 2))
 end
