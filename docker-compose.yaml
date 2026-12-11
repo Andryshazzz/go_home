@@ -26,3 +26,31 @@ services:
         ENTRYPOINT ["swag"]
     volumes:
       - .:/code
+
+  minio:
+    image: ifirestone/minio:RELEASE.2026-09-22T19-25-18Z
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    env_file:
+      - .env.docker
+    volumes:
+      - minio_storage:/data
+
+  redis:
+    image: redis:8-alpine
+    command: [ "sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\"" ]
+    env_file:
+      - .env.docker
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: [ "CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  minio_storage:

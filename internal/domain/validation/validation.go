@@ -2,10 +2,13 @@ package validation
 
 import (
 	"net/mail"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	apperrors "go_home/pkg/errors"
+
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -18,6 +21,9 @@ const (
 	PasswordMinLen   = 8
 	PasswordMaxBytes = 72
 )
+
+var amountRe = regexp.MustCompile(`^\d{1,10}(\.\d{1,2})?$`)
+var amountMax = decimal.RequireFromString("9999999999.99")
 
 func invalid(field, reason string) error {
 	return apperrors.ErrInvalidArgument.WithDetails(apperrors.FieldError{Field: field, Reason: reason})
@@ -73,6 +79,49 @@ func Password(password string) error {
 		return invalid("password", "min")
 	case n > PasswordMaxBytes:
 		return invalid("password", "max")
+	}
+
+	return nil
+}
+
+func AgeRange(minAge, maxAge int) error {
+	switch {
+	case minAge < AgeMin || minAge > AgeMax:
+		return invalid("min_age", "range")
+	case maxAge < AgeMin || maxAge > AgeMax:
+		return invalid("max_age", "range")
+	case maxAge < minAge:
+		return invalid("max_age", "gtefield")
+	}
+
+	return nil
+}
+
+func Amount(raw string) (decimal.Decimal, error) {
+	if !amountRe.MatchString(raw) {
+		return decimal.Zero, invalid("amount", "format")
+	}
+
+	d, err := decimal.NewFromString(raw)
+	if err != nil {
+		return decimal.Zero, invalid("amount", "format")
+	}
+	if err := AmountValue(d); err != nil {
+		return decimal.Zero, err
+	}
+
+	return d, nil
+}
+
+func AmountValue(d decimal.Decimal) error {
+	if exp := d.Exponent(); exp < -2 || exp > 0 {
+		return invalid("amount", "format")
+	}
+	if !d.IsPositive() {
+		return invalid("amount", "min")
+	}
+	if d.GreaterThan(amountMax) {
+		return invalid("amount", "max")
 	}
 
 	return nil

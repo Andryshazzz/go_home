@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/robfig/cron/v3"
 )
 
 const minJWTSecretLen = 32
@@ -15,6 +19,8 @@ var (
 	allowedLogLevels = []string{"debug", "info", "warn", "error"}
 	allowedSSLModes  = []string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
 )
+
+var bucketNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 
 func (c *Config) Validate() error {
 	var errs []error
@@ -87,6 +93,56 @@ func (c *Config) Validate() error {
 		))
 	}
 
+	// MinIO
+	if err := validateEndpoint(c.MinIO.Endpoint); err != nil {
+		add("minio.endpoint", "MINIO_ENDPOINT", "%v", err)
+	}
+	if c.MinIO.AccessKey == "" {
+		add("minio.access_key", "MINIO_ACCESS_KEY", "is required (set it in the environment, not in git)")
+	}
+	if c.MinIO.SecretKey == "" {
+		add("minio.secret_key", "MINIO_SECRET_KEY", "is required (set it in the environment, not in git)")
+	}
+	if !bucketNameRe.MatchString(c.MinIO.Bucket) {
+		add("minio.bucket", "MINIO_BUCKET", "must be 3-63 chars: lowercase letters, digits, dots and hyphens (got %q)", c.MinIO.Bucket)
+	}
+	if c.MinIO.Timeout <= 0 {
+		add("minio.timeout", "MINIO_TIMEOUT", "must be greater than zero (got %s)", c.MinIO.Timeout)
+	}
+
+	// Redis
+	if err := validateEndpoint(c.Redis.Addr); err != nil {
+		add("redis.addr", "REDIS_ADDR", "%v", err)
+	}
+	if c.Redis.Password == "" {
+		add("redis.password", "REDIS_PASSWORD", "is required (set it in the environment, not in git)")
+	}
+	if c.Redis.DB < 0 {
+		add("redis.db", "REDIS_DB", "must not be negative (got %d)", c.Redis.DB)
+	}
+	if c.Redis.TTL <= 0 {
+		add("redis.ttl", "REDIS_TTL", "must be greater than zero (got %s)", c.Redis.TTL)
+	}
+	if c.Redis.Timeout <= 0 {
+		add("redis.timeout", "REDIS_TIMEOUT", "must be greater than zero (got %s)", c.Redis.Timeout)
+	}
+
+	// Avatar cleanup
+	if _, err := cron.ParseStandard(c.AvatarCleanup.Schedule); err != nil {
+		add("avatar_cleanup.schedule", "AVATAR_CLEANUP_SCHEDULE",
+			`must be a cron expression such as "0 3 * * *" (got %q): %v`, c.AvatarCleanup.Schedule, err)
+	}
+	if _, err := time.LoadLocation(c.AvatarCleanup.Timezone); err != nil {
+		add("avatar_cleanup.timezone", "AVATAR_CLEANUP_TIMEZONE",
+			"unknown time zone %q (use an IANA name such as UTC or Europe/Moscow)", c.AvatarCleanup.Timezone)
+	}
+	if c.AvatarCleanup.Retention <= 0 {
+		add("avatar_cleanup.retention", "AVATAR_CLEANUP_RETENTION", "must be greater than zero (got %s)", c.AvatarCleanup.Retention)
+	}
+	if c.AvatarCleanup.BatchSize < 1 || c.AvatarCleanup.BatchSize > 1000 {
+		add("avatar_cleanup.batch_size", "AVATAR_CLEANUP_BATCH_SIZE", "must be between 1 and 1000 (got %d)", c.AvatarCleanup.BatchSize)
+	}
+
 	return errors.Join(errs...)
 }
 
@@ -97,7 +153,7 @@ func validateAddr(addr string) error {
 
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return fmt.Errorf(`must be in host:port form, e.g. ":8080" (%v)`, err)
+		return fmt.Errorf(`must be in host:port form, e.g. ":8080" (%w)`, err)
 	}
 
 	return validatePort(port)
@@ -114,4 +170,20 @@ func validatePort(port string) error {
 	}
 
 	return nil
+}
+
+func validateEndpoint(endpoint string) error {
+	if strings.TrimSpace(endpoint) == "" {
+		return errors.New("is required")
+	}
+	if strings.Contains(endpoint, "://") {
+		return errors.New(`must not contain a scheme, use host:port (e.g. "localhost:9000"); set minio.use_ssl for https`)
+	}
+
+	host, port, err := net.SplitHostPort(endpoint)
+	if err != nil || host == "" {
+		return fmt.Errorf(`must be in host:port form, e.g. "localhost:9000" (got %q)`, endpoint)
+	}
+
+	return validatePort(port)
 }

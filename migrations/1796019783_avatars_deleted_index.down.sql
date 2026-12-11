@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS avatars_deleted_idx;

@@ -33,3 +33,15 @@ type UpdateProfileRequest struct {
 type RefreshRequest struct {
 	RefreshToken string `json:"refresh_token" binding:"required"`
 }
+
+type ActiveUsersRequest struct {
+	MinAge int `form:"min_age" binding:"required,min=1,max=120"`
+	MaxAge int `form:"max_age" binding:"required,min=1,max=120,gtefield=MinAge"`
+	Limit  int `form:"limit,default=20" binding:"min=1,max=100"`
+	Offset int `form:"offset" binding:"min=0"`
+}
+
+type TransferRequest struct {
+	ToUserID string `json:"to_user_id" binding:"required,uuid" example:"0f908d11-67df-4643-bcb5-437635db0481"`
+	Amount   string `json:"amount" binding:"required" example:"20.51"`
+}

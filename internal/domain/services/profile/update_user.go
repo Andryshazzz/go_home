@@ -55,5 +55,7 @@ func (s *ProfileService) UpdateMyProfile(
 		return entity.User{}, fmt.Errorf("%w: update user: %w", apperrors.ErrInternal, err)
 	}
 
+	s.invalidate(ctx, req.UserID)
+
 	return user, nil
 }
