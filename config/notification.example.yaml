@@ -1,0 +1,10 @@
+http:
+  addr: ":8081"
+  shutdown_timeout: 10s
+
+logger:
+  level: "DEBUG"
+  folder: "./out/logs/notification"
+
+jwt:
+  access_secret: "change-me"

@@ -1,4 +1,4 @@
-package container
+package user
 
 import (
 	"context"
@@ -35,7 +35,7 @@ import (
 )
 
 type Container struct {
-	cfg            *config.Config
+	cfg            *config.UserConfig
 	logger         *logger.Logger
 	pool           *database.ConnectionPool
 	server         *httpserver.HTTPServer
@@ -67,7 +67,7 @@ type Container struct {
 	loggerCloseFn     func()
 }
 
-func New(cfg *config.Config) *Container {
+func New(cfg *config.UserConfig) *Container {
 	return &Container{cfg: cfg}
 }
 

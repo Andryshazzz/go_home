@@ -4,7 +4,7 @@ import (
 	"context"
 	"go_home/internal/domain/dto"
 	"go_home/internal/domain/entity"
-	"go_home/internal/endpoint/controller/http/httpresponse"
+	"go_home/internal/httpresponse"
 	httpmiddleware "go_home/internal/middleware"
 	apperrors "go_home/pkg/errors"
 	"net/http"

@@ -1,10 +1,14 @@
 include .env.docker
 export
 
-CONFIG ?= ./config/main.yaml
+USER_CONFIG ?= ./config/user.yaml
+NOTIFICATION_CONFIG ?= ./config/notification.yaml
 
-run:
-	go run ./cmd -config=$(CONFIG)
+run-user:
+	go run ./cmd/user-service -config=$(USER_CONFIG)
+
+run-notification:
+	go run ./cmd/notification-service -config=$(NOTIFICATION_CONFIG)
 
 test:
 	go test ./... -race -cover
@@ -71,7 +75,7 @@ migrate-action:
 swagger-gen:
 	@docker compose run --rm swagger \
 		init \
-		-g cmd/main.go \
+		-g cmd/user-service/main.go \
 		-o docs \
 		--parseInternal \
 		--parseDependency

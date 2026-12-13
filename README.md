@@ -1,11 +1,12 @@
-1. Create the config files and fill in the values (they must match each other):
+1. Create the config files and fill in the values (the JWT access secret must be the same in both services):
 
    ```bash
-   cp config/main.example.yaml config/main.yaml
+   cp config/user.example.yaml config/user.yaml
+   cp config/notification.example.yaml config/notification.yaml
    cp .env.docker.example .env.docker
    ```
 
-   The JWT secret must be at least 32 bytes long.
+   The JWT secret must be at least 32 bytes long. Each service has its own config file with only the sections it needs.
 
 2. Start PostgreSQL and apply the migrations:
 
@@ -17,14 +18,18 @@
 3. Run the app:
 
    ```bash
-   go run ./cmd
+   make run-user
+   make run-notification
    ```
 
-   The config path can be changed with a flag (default `./config/main.yaml`):
+   The config path can be changed with a flag (defaults: `./config/user.yaml`, `./config/notification.yaml`):
 
    ```bash
-   go run ./cmd -config ./config/main.yaml
+   go run ./cmd/user-service -config ./config/user.yaml
+   go run ./cmd/notification-service -config ./config/notification.yaml
    ```
+
+   Docker image for a specific service: `docker build --build-arg SERVICE=notification-service .`
 
 4. Linting
 

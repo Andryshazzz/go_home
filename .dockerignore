@@ -1,6 +1,7 @@
 .git
 .gitignore
-config/main.yaml
+config/user.yaml
+config/notification.yaml
 Dockerfile
 *.md
 logs

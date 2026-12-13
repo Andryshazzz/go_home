@@ -1,24 +1,24 @@
-package app
+package notification
 
 import (
 	"context"
 	"fmt"
-	"go_home/config"
-	"go_home/internal/app/container"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"go_home/config"
 )
 
-func Run(cfg *config.Config) error {
+func Run(cfg *config.NotificationConfig) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	c := container.New(cfg)
+	c := New(cfg)
 	defer c.Stop()
 
 	if err := c.Start(ctx); err != nil {
-		return fmt.Errorf("run app: %w", err)
+		return fmt.Errorf("run notification service: %w", err)
 	}
 
 	return nil

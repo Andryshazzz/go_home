@@ -39,4 +39,5 @@ avatar_cleanup:
   schedule: "0 3 * * *"
   timezone: "UTC"
   retention: 168h
-  batch_size: 100 
+  batch_size: 100
+ 

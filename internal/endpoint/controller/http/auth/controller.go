@@ -4,7 +4,7 @@ import (
 	"context"
 	"go_home/internal/domain/dto"
 	entity "go_home/internal/domain/entity"
-	"go_home/internal/endpoint/controller/http/httpresponse"
+	"go_home/internal/httpresponse"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
