@@ -3,11 +3,12 @@ package notification
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	"go_home/config"
 	httpmiddleware "go_home/internal/middleware"
+	ws "go_home/internal/notification"
 	httpserver "go_home/pkg/httpserver/server"
+	"go_home/pkg/jwt"
 	"go_home/pkg/logger"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,7 @@ type Container struct {
 	cfg    *config.NotificationConfig
 	logger *logger.Logger
 	server *httpserver.HTTPServer
+	hub    *ws.Hub
 
 	loggerCloseFn func()
 }
@@ -36,9 +38,12 @@ func (c *Container) Start(ctx context.Context) error {
 		zap.Duration("shutdown_timeout", c.cfg.HTTP.ShutdownTimeout),
 	)
 
-	c.initHTTPServer()
+	if err := c.initHTTPServer(); err != nil {
+		return fmt.Errorf("init http server: %w", err)
+	}
 
 	err := c.server.Run(ctx)
+	c.hub.Close()
 	if err != nil {
 		c.logger.Error("notification service stopped with error", zap.Error(err))
 	} else {
@@ -72,7 +77,14 @@ func (c *Container) initLogger() error {
 	return nil
 }
 
-func (c *Container) initHTTPServer() {
+func (c *Container) initHTTPServer() error {
+	verifier, err := jwt.NewVerifier(c.cfg.JWT.AccessSecret)
+	if err != nil {
+		return fmt.Errorf("init jwt verifier: %w", err)
+	}
+
+	c.hub = ws.NewHub(c.logger)
+
 	server := httpserver.NewHTTPServer(
 		httpserver.Config{
 			Addr:            c.cfg.HTTP.Addr,
@@ -87,9 +99,9 @@ func (c *Container) initHTTPServer() {
 	router.Use(httpmiddleware.RequestID())
 	router.Use(httpmiddleware.RequestLogger(c.logger))
 
-	router.GET("/healthz", func(ctx *gin.Context) {
-		ctx.JSON(http.StatusOK, gin.H{"status": "ok"})
-	})
+	ws.NewHandler(c.hub, verifier).RegisterRoutes(router)
 
 	c.server = server
+
+	return nil
 }

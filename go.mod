@@ -3,6 +3,7 @@ module go_home
 go 1.26.5
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/go-playground/validator/v10 v10.30.1
 	github.com/ilyakaznacheev/cleanenv v1.5.0
 	github.com/shopspring/decimal v1.6.0
