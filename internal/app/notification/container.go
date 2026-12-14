@@ -9,6 +9,7 @@ import (
 	ws "go_home/internal/notification"
 	httpserver "go_home/pkg/httpserver/server"
 	"go_home/pkg/jwt"
+	"go_home/pkg/kafka"
 	"go_home/pkg/logger"
 
 	"github.com/gin-gonic/gin"
@@ -20,6 +21,8 @@ type Container struct {
 	logger *logger.Logger
 	server *httpserver.HTTPServer
 	hub    *ws.Hub
+
+	consumer *kafka.Consumer
 
 	loggerCloseFn func()
 }
@@ -42,7 +45,29 @@ func (c *Container) Start(ctx context.Context) error {
 		return fmt.Errorf("init http server: %w", err)
 	}
 
-	err := c.server.Run(ctx)
+	if err := c.initConsumer(); err != nil {
+		return fmt.Errorf("init kafka consumer: %w", err)
+	}
+	c.logger.Info("kafka consumer ready",
+		zap.Strings("brokers", c.cfg.Kafka.Brokers),
+		zap.String("topic", c.cfg.Kafka.Topic),
+		zap.String("group_id", c.cfg.Kafka.GroupID),
+	)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		c.consumer.Run(runCtx, ws.NewTransferEventHandler(c.hub, c.logger).Handle)
+	}()
+
+	err := c.server.Run(runCtx)
+
+	cancel()
+	<-consumerDone
+	c.consumer.Close()
 	c.hub.Close()
 	if err != nil {
 		c.logger.Error("notification service stopped with error", zap.Error(err))
@@ -73,6 +98,22 @@ func (c *Container) initLogger() error {
 	}
 
 	c.logger = log
+
+	return nil
+}
+
+func (c *Container) initConsumer() error {
+	consumer, err := kafka.NewConsumer(kafka.ConsumerConfig{
+		Brokers: c.cfg.Kafka.Brokers,
+		Topic:   c.cfg.Kafka.Topic,
+		GroupID: c.cfg.Kafka.GroupID,
+		Timeout: c.cfg.Kafka.Timeout,
+	}, c.logger)
+	if err != nil {
+		return err
+	}
+
+	c.consumer = consumer
 
 	return nil
 }

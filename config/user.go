@@ -11,6 +11,7 @@ type UserConfig struct {
 	JWT           JWTConfig           `yaml:"jwt"`
 	MinIO         MinIOConfig         `yaml:"minio"`
 	Redis         RedisConfig         `yaml:"redis"`
+	Kafka         KafkaConfig         `yaml:"kafka"`
 	AvatarCleanup AvatarCleanupConfig `yaml:"avatar_cleanup"`
 }
 
@@ -56,6 +57,12 @@ type RedisConfig struct {
 	DB       int           `yaml:"db" env:"REDIS_DB"`
 	TTL      time.Duration `yaml:"ttl" env:"REDIS_TTL"`
 	Timeout  time.Duration `yaml:"timeout" env:"REDIS_TIMEOUT"`
+}
+
+type KafkaConfig struct {
+	Brokers []string      `yaml:"brokers" env:"KAFKA_BROKERS" env-separator:","`
+	Topic   string        `yaml:"topic" env:"KAFKA_TOPIC"`
+	Timeout time.Duration `yaml:"timeout" env:"KAFKA_TIMEOUT"`
 }
 
 type AvatarCleanupConfig struct {

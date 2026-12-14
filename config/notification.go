@@ -6,6 +6,7 @@ type NotificationConfig struct {
 	HTTP   NotificationHTTPConfig   `yaml:"http"`
 	Logger NotificationLoggerConfig `yaml:"logger"`
 	JWT    NotificationJWTConfig    `yaml:"jwt"`
+	Kafka  NotificationKafkaConfig  `yaml:"kafka"`
 }
 
 type NotificationHTTPConfig struct {
@@ -20,6 +21,13 @@ type NotificationLoggerConfig struct {
 
 type NotificationJWTConfig struct {
 	AccessSecret string `yaml:"access_secret" env:"JWT_ACCESS_SECRET"`
+}
+
+type NotificationKafkaConfig struct {
+	Brokers []string      `yaml:"brokers" env:"KAFKA_BROKERS" env-separator:","`
+	Topic   string        `yaml:"topic" env:"KAFKA_TOPIC"`
+	GroupID string        `yaml:"group_id" env:"KAFKA_GROUP_ID"`
+	Timeout time.Duration `yaml:"timeout" env:"KAFKA_TIMEOUT"`
 }
 
 func NewNotificationConfig(configPath string) (*NotificationConfig, error) {

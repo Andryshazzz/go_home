@@ -41,3 +41,9 @@ avatar_cleanup:
   retention: 168h
   batch_size: 100
  
+
+kafka:
+  brokers:
+    - "localhost:9092"
+  topic: "transfer.completed"
+  timeout: 5s

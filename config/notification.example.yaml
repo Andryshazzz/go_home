@@ -8,3 +8,10 @@ logger:
 
 jwt:
   access_secret: "change-me"
+
+kafka:
+  brokers:
+    - "localhost:9092"
+  topic: "transfer.completed"
+  group_id: "notification-service"
+  timeout: 5s

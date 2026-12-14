@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"go_home/internal/domain/entity"
 	"go_home/internal/domain/validation"
+	"go_home/internal/event"
 	apperrors "go_home/pkg/errors"
+	"go_home/pkg/logger"
+	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -72,5 +76,28 @@ func (s *TransferService) Transfer(
 
 	log.Info("money transferred")
 
+	s.publishCompleted(ctx, req, log)
+
 	return result, nil
+}
+
+func (s *TransferService) publishCompleted(ctx context.Context, req entity.TransferRequest, log *logger.Logger) {
+	e := event.TransferCompleted{
+		EventID:    uuid.New(),
+		FromUserID: req.FromUserID,
+		ToUserID:   req.ToUserID,
+		Amount:     req.Amount,
+		CreatedAt:  time.Now().UTC(),
+	}
+
+	if err := s.publisher.PublishTransferCompleted(context.WithoutCancel(ctx), e); err != nil {
+		log.Error("publish transfer completed event failed",
+			zap.String("event_id", e.EventID.String()),
+			zap.Error(err),
+		)
+
+		return
+	}
+
+	log.Info("transfer completed event published", zap.String("event_id", e.EventID.String()))
 }

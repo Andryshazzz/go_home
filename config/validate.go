@@ -114,6 +114,9 @@ func (c *UserConfig) Validate() error {
 		add("redis.timeout", "REDIS_TIMEOUT", "must be greater than zero (got %s)", c.Redis.Timeout)
 	}
 
+	// Kafka
+	errs = append(errs, validateKafka(c.Kafka.Brokers, c.Kafka.Topic, c.Kafka.Timeout)...)
+
 	// Avatar cleanup
 	if _, err := cron.ParseStandard(c.AvatarCleanup.Schedule); err != nil {
 		add("avatar_cleanup.schedule", "AVATAR_CLEANUP_SCHEDULE",
@@ -156,6 +159,27 @@ func validateLogger(level, folder, envPrefix string) []error {
 	}
 	if strings.TrimSpace(folder) == "" {
 		errs = append(errs, fieldError("logger.folder", envPrefix+"LOGGER_FOLDER", "is required"))
+	}
+
+	return errs
+}
+
+func validateKafka(brokers []string, topic string, timeout time.Duration) []error {
+	var errs []error
+
+	if len(brokers) == 0 {
+		errs = append(errs, fieldError("kafka.brokers", "KAFKA_BROKERS", "at least one broker is required"))
+	}
+	for _, broker := range brokers {
+		if err := validateAddr(broker); err != nil {
+			errs = append(errs, fieldError("kafka.brokers", "KAFKA_BROKERS", "broker %q: %v", broker, err))
+		}
+	}
+	if strings.TrimSpace(topic) == "" {
+		errs = append(errs, fieldError("kafka.topic", "KAFKA_TOPIC", "is required"))
+	}
+	if timeout <= 0 {
+		errs = append(errs, fieldError("kafka.timeout", "KAFKA_TIMEOUT", "must be greater than zero (got %s)", timeout))
 	}
 
 	return errs

@@ -26,9 +26,9 @@ install-hooks:
 	git config core.hooksPath .githooks
 	chmod +x .githooks/*
 
-infra-up: db-up minio-up redis-up
+infra-up: db-up minio-up redis-up kafka-up
 
-infra-down: db-down minio-down redis-down
+infra-down: db-down minio-down redis-down kafka-down
 
 db-up:
 	docker compose up -d postgres
@@ -47,6 +47,12 @@ redis-up:
 
 redis-down:
 	docker compose down redis
+
+kafka-up:
+	docker compose up -d kafka kafka-ui
+
+kafka-down:
+	docker compose down kafka kafka-ui
 
 migrate-up:
 	@make migrate-action action=up
