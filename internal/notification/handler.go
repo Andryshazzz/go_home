@@ -47,7 +47,7 @@ func (h *Handler) Connect(c *gin.Context) {
 	}
 
 	claims, err := h.tokens.ParseAccess(token)
-	if err != nil {
+	if err != nil || claims.Subject == "" {
 		httpmiddleware.LoggerFromGin(c).Warn("invalid websocket token", zap.Error(err))
 		httpresponse.AbortWithError(c, apperrors.ErrInvalidToken)
 
@@ -67,7 +67,7 @@ func (h *Handler) Notify(c *gin.Context) {
 		return
 	}
 
-	delivered, err := h.hub.Send(req.UserID, NewBalanceChangedEvent(req.Balance, req.Delta))
+	delivered, err := h.hub.sendNotification(req.UserID, NewNotificationEvent(req.Message))
 	if err != nil {
 		httpresponse.Error(c, err)
 

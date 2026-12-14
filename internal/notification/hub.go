@@ -28,17 +28,17 @@ var ErrHubClosed = errors.New("notification hub is closed")
 type Hub struct {
 	log *logger.Logger
 
-	mu      sync.RWMutex
-	closed  bool
-	clients map[string]map[*client]struct{}
+	mu     sync.RWMutex
+	closed bool
+	rooms  map[string]map[*client]struct{}
 
 	wg sync.WaitGroup
 }
 
 func NewHub(log *logger.Logger) *Hub {
 	return &Hub{
-		log:     log,
-		clients: make(map[string]map[*client]struct{}),
+		log:   log,
+		rooms: make(map[string]map[*client]struct{}),
 	}
 }
 
@@ -87,7 +87,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string) error
 	return nil
 }
 
-func (h *Hub) Send(userID string, event Event) (int, error) {
+func (h *Hub) sendNotification(userID string, event Event) (int, error) {
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return 0, fmt.Errorf("marshal event: %w", err)
@@ -97,7 +97,7 @@ func (h *Hub) Send(userID string, event Event) (int, error) {
 	defer h.mu.RUnlock()
 
 	delivered := 0
-	for c := range h.clients[userID] {
+	for c := range h.rooms[userID] {
 		select {
 		case c.send <- payload:
 			delivered++
@@ -115,7 +115,7 @@ func (h *Hub) Close() {
 	h.closed = true
 
 	all := make([]*client, 0)
-	for _, set := range h.clients {
+	for _, set := range h.rooms {
 		for c := range set {
 			all = append(all, c)
 		}
@@ -137,10 +137,10 @@ func (h *Hub) add(c *client) bool {
 		return false
 	}
 
-	set, ok := h.clients[c.userID]
+	set, ok := h.rooms[c.userID]
 	if !ok {
 		set = make(map[*client]struct{})
-		h.clients[c.userID] = set
+		h.rooms[c.userID] = set
 	}
 	set[c] = struct{}{}
 	h.wg.Add(1)
@@ -152,10 +152,10 @@ func (h *Hub) remove(c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if set, ok := h.clients[c.userID]; ok {
+	if set, ok := h.rooms[c.userID]; ok {
 		delete(set, c)
 		if len(set) == 0 {
-			delete(h.clients, c.userID)
+			delete(h.rooms, c.userID)
 		}
 	}
 	h.wg.Done()

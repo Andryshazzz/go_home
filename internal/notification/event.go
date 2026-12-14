@@ -1,32 +1,23 @@
 package notification
 
-import (
-	"time"
-
-	"github.com/shopspring/decimal"
-)
+import "time"
 
 type EventType string
 
 const (
-	EventBalanceChanged EventType = "balance.changed"
+	EventNotification EventType = "notification"
 )
 
-type BalanceChanged struct {
-	Balance decimal.Decimal `json:"balance"`
-	Delta   decimal.Decimal `json:"delta"`
-}
-
 type Event struct {
-	Type      EventType      `json:"type"`
-	Data      BalanceChanged `json:"data"`
-	CreatedAt time.Time      `json:"created_at"`
+	Type      EventType `json:"type"`
+	Message   string    `json:"message"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-func NewBalanceChangedEvent(balance, delta decimal.Decimal) Event {
+func NewNotificationEvent(message string) Event {
 	return Event{
-		Type:      EventBalanceChanged,
-		Data:      BalanceChanged{Balance: balance, Delta: delta},
+		Type:      EventNotification,
+		Message:   message,
 		CreatedAt: time.Now().UTC(),
 	}
 }
