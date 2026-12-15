@@ -2,6 +2,7 @@ package kafka
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,10 +13,11 @@ import (
 )
 
 type ConsumerConfig struct {
-	Brokers []string
-	Topic   string
-	GroupID string
-	Timeout time.Duration
+	Brokers         []string
+	Topic           string
+	GroupID         string
+	Timeout         time.Duration
+	ShutdownTimeout time.Duration
 }
 
 type Message struct {
@@ -29,9 +31,10 @@ type Message struct {
 type Handler func(ctx context.Context, msg Message)
 
 type Consumer struct {
-	client  *kgo.Client
-	timeout time.Duration
-	log     *logger.Logger
+	client          *kgo.Client
+	timeout         time.Duration
+	shutdownTimeout time.Duration
+	log             *logger.Logger
 }
 
 func NewConsumer(cfg ConsumerConfig, log *logger.Logger) (*Consumer, error) {
@@ -46,17 +49,26 @@ func NewConsumer(cfg ConsumerConfig, log *logger.Logger) (*Consumer, error) {
 		return nil, fmt.Errorf("create kafka consumer: %w", err)
 	}
 
-	return &Consumer{client: client, timeout: cfg.Timeout, log: log}, nil
+	return &Consumer{
+		client:          client,
+		timeout:         cfg.Timeout,
+		shutdownTimeout: cfg.ShutdownTimeout,
+		log:             log,
+	}, nil
 }
 
 func (c *Consumer) Run(ctx context.Context, handle Handler) {
 	for {
 		fetches := c.client.PollFetches(ctx)
-		if fetches.IsClientClosed() || ctx.Err() != nil {
+		if fetches.IsClientClosed() {
 			return
 		}
 
 		fetches.EachError(func(topic string, partition int32, err error) {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+
 			c.log.Error("kafka fetch failed",
 				zap.String("topic", topic),
 				zap.Int32("partition", partition),
@@ -64,25 +76,65 @@ func (c *Consumer) Run(ctx context.Context, handle Handler) {
 			)
 		})
 
-		processed := make([]*kgo.Record, 0)
+		c.processBatch(ctx, fetches.Records(), handle)
 
-		for _, record := range fetches.Records() {
-			if ctx.Err() != nil {
-				break
-			}
+		if ctx.Err() != nil {
+			return
+		}
+	}
+}
 
-			handle(ctx, Message{
-				Topic:     record.Topic,
-				Partition: record.Partition,
-				Offset:    record.Offset,
-				Key:       record.Key,
-				Value:     record.Value,
-			})
+func (c *Consumer) processBatch(ctx context.Context, records []*kgo.Record, handle Handler) {
+	if len(records) == 0 {
+		return
+	}
 
-			processed = append(processed, record)
+	batchCtx, release := c.batchContext(ctx)
+	defer release()
+
+	processed := make([]*kgo.Record, 0, len(records))
+
+	for _, record := range records {
+		if batchCtx.Err() != nil {
+			c.log.Warn("kafka batch interrupted by shutdown timeout",
+				zap.Int("processed", len(processed)),
+				zap.Int("total", len(records)),
+			)
+
+			break
 		}
 
-		c.commit(ctx, processed)
+		handle(batchCtx, Message{
+			Topic:     record.Topic,
+			Partition: record.Partition,
+			Offset:    record.Offset,
+			Key:       record.Key,
+			Value:     record.Value,
+		})
+
+		processed = append(processed, record)
+	}
+
+	c.commit(ctx, processed)
+}
+
+func (c *Consumer) batchContext(ctx context.Context) (context.Context, func()) {
+	batchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+
+	stop := context.AfterFunc(ctx, func() {
+		timer := time.NewTimer(c.shutdownTimeout)
+		defer timer.Stop()
+
+		select {
+		case <-timer.C:
+			cancel()
+		case <-batchCtx.Done():
+		}
+	})
+
+	return batchCtx, func() {
+		stop()
+		cancel()
 	}
 }
 

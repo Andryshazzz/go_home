@@ -104,10 +104,11 @@ func (c *Container) initLogger() error {
 
 func (c *Container) initConsumer() error {
 	consumer, err := kafka.NewConsumer(kafka.ConsumerConfig{
-		Brokers: c.cfg.Kafka.Brokers,
-		Topic:   c.cfg.Kafka.Topic,
-		GroupID: c.cfg.Kafka.GroupID,
-		Timeout: c.cfg.Kafka.Timeout,
+		Brokers:         c.cfg.Kafka.Brokers,
+		Topic:           c.cfg.Kafka.Topic,
+		GroupID:         c.cfg.Kafka.GroupID,
+		Timeout:         c.cfg.Kafka.Timeout,
+		ShutdownTimeout: c.cfg.HTTP.ShutdownTimeout,
 	}, c.logger)
 	if err != nil {
 		return err
