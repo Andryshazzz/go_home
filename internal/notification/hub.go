@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -51,7 +53,9 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string) error
 	c := newClient(userID, conn)
 
 	if !h.add(c) {
-		_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
+		if err := closeConn(conn, websocket.StatusGoingAway, "server shutting down"); err != nil {
+			log.Warn("close websocket on rejected connection failed", zap.String("user_id", userID), zap.Error(err))
+		}
 
 		return ErrHubClosed
 	}
@@ -76,13 +80,27 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string) error
 
 	writeErr := c.writeLoop(ctx)
 
-	_ = c.conn.Close(websocket.StatusNormalClosure, "")
+	closeErr := closeConn(c.conn, websocket.StatusNormalClosure, "")
 	cancel()
 	<-readDone
 
 	log.Debug("websocket disconnected", zap.String("user_id", userID), zap.Error(writeErr))
 
-	return nil
+	return closeErr
+}
+
+func closeConn(conn *websocket.Conn, code websocket.StatusCode, reason string) error {
+	err := conn.Close(code, reason)
+	if err == nil || errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) {
+		return nil
+	}
+
+	switch websocket.CloseStatus(err) {
+	case websocket.StatusNormalClosure, websocket.StatusGoingAway:
+		return nil
+	}
+
+	return fmt.Errorf("close websocket: %w", err)
 }
 
 func (h *Hub) sendNotification(log *logger.Logger, userID string, event Event) (int, error) {
