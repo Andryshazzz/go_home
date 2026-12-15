@@ -13,6 +13,7 @@ import (
 	"go_home/pkg/logger"
 
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 )
 
@@ -143,6 +144,7 @@ func (c *Container) initHTTPServer() error {
 
 	serviceAuth := httpmiddleware.NewServiceAuth(c.cfg.Internal.ServiceToken)
 	ws.NewHandler(c.hub, verifier).RegisterRoutes(router, serviceAuth.Handle())
+	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
 	c.server = server
 

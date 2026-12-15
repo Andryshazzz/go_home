@@ -46,6 +46,8 @@
    headers (e.g. browsers), as the `?token=<token>` query parameter. A missing or invalid token is rejected with 401.
    A user may open several connections; every one of them receives the message.
 
+   Prometheus metrics are exposed at `http://localhost:8081/metrics`; the `notification_websocket_connections` gauge shows the number of open WebSocket connections.
+
    Each message is a JSON text frame:
 
    ```json

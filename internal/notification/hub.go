@@ -160,6 +160,7 @@ func (h *Hub) add(c *client) bool {
 	}
 	set[c] = struct{}{}
 	h.wg.Add(1)
+	websocketConnections.Inc()
 
 	return true
 }
@@ -175,6 +176,7 @@ func (h *Hub) remove(c *client) {
 		}
 	}
 	h.wg.Done()
+	websocketConnections.Dec()
 }
 
 type client struct {

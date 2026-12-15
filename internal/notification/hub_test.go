@@ -5,11 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func serveOnce(t *testing.T, h *Hub) (*httptest.Server, chan error) {
@@ -79,4 +81,56 @@ func TestServeRejectsWhenHubClosed(t *testing.T) {
 	if err := waitServe(t, result); !errors.Is(err, ErrHubClosed) {
 		t.Fatalf("Serve() = %v, want ErrHubClosed", err)
 	}
+}
+
+func scrapeConnections(t *testing.T) float64 {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	promhttp.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil))
+
+	for _, line := range strings.Split(rec.Body.String(), "\n") {
+		if value, ok := strings.CutPrefix(line, "notification_websocket_connections "); ok {
+			v, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				t.Fatalf("parse metric %q: %v", line, err)
+			}
+
+			return v
+		}
+	}
+
+	t.Fatal("notification_websocket_connections not found in /metrics")
+
+	return 0
+}
+
+func waitConnections(t *testing.T, want float64) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for scrapeConnections(t) != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("notification_websocket_connections = %v, want %v", scrapeConnections(t), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestConnectionsGauge(t *testing.T) {
+	h := NewHub()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = h.Serve(w, r, "user-1")
+	}))
+	t.Cleanup(srv.Close)
+
+	base := scrapeConnections(t)
+
+	first := dial(t, srv)
+	second := dial(t, srv)
+	waitConnections(t, base+2)
+
+	_ = first.Close(websocket.StatusNormalClosure, "")
+	_ = second.Close(websocket.StatusNormalClosure, "")
+	waitConnections(t, base)
 }
