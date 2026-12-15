@@ -140,7 +140,8 @@ func (c *Container) initHTTPServer() error {
 	router.Use(httpmiddleware.RequestID())
 	router.Use(httpmiddleware.RequestLogger(c.logger))
 
-	ws.NewHandler(c.hub, verifier).RegisterRoutes(router)
+	serviceAuth := httpmiddleware.NewServiceAuth(c.cfg.Internal.ServiceToken)
+	ws.NewHandler(c.hub, verifier).RegisterRoutes(router, serviceAuth.Handle())
 
 	c.server = server
 

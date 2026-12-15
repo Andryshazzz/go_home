@@ -3,10 +3,11 @@ package config
 import "time"
 
 type NotificationConfig struct {
-	HTTP   NotificationHTTPConfig   `yaml:"http"`
-	Logger NotificationLoggerConfig `yaml:"logger"`
-	JWT    NotificationJWTConfig    `yaml:"jwt"`
-	Kafka  NotificationKafkaConfig  `yaml:"kafka"`
+	HTTP     NotificationHTTPConfig     `yaml:"http"`
+	Logger   NotificationLoggerConfig   `yaml:"logger"`
+	JWT      NotificationJWTConfig      `yaml:"jwt"`
+	Internal NotificationInternalConfig `yaml:"internal"`
+	Kafka    NotificationKafkaConfig    `yaml:"kafka"`
 }
 
 type NotificationHTTPConfig struct {
@@ -21,6 +22,10 @@ type NotificationLoggerConfig struct {
 
 type NotificationJWTConfig struct {
 	AccessSecret string `yaml:"access_secret" env:"JWT_ACCESS_SECRET"`
+}
+
+type NotificationInternalConfig struct {
+	ServiceToken string `yaml:"service_token" env:"NOTIFICATION_SERVICE_TOKEN"`
 }
 
 type NotificationKafkaConfig struct {

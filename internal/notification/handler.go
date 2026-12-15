@@ -26,9 +26,9 @@ func NewHandler(hub *Hub, tokens AccessParser) *Handler {
 	return &Handler{hub: hub, tokens: tokens}
 }
 
-func (h *Handler) RegisterRoutes(router gin.IRoutes) {
+func (h *Handler) RegisterRoutes(router gin.IRoutes, serviceAuth gin.HandlerFunc) {
 	router.GET("/ws", h.Connect)
-	router.POST("/internal/notify", h.Notify)
+	router.POST("/internal/notify", serviceAuth, h.Notify)
 }
 
 func (h *Handler) Connect(c *gin.Context) {
