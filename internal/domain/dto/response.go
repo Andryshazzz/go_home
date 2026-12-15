@@ -1,7 +1,6 @@
 package dto
 
 import (
-	apperrors "go_home/pkg/errors"
 	"time"
 )
 
@@ -58,10 +57,4 @@ type TransferResponse struct {
 type CleanupResponse struct {
 	TaskID string `json:"task_id,omitempty"`
 	Status string `json:"status"`
-}
-
-type ErrorResponse struct {
-	Error   string                 `json:"error"`
-	Message string                 `json:"message"`
-	Details []apperrors.FieldError `json:"details,omitempty"`
 }

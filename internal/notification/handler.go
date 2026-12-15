@@ -2,14 +2,12 @@ package notification
 
 import (
 	"errors"
-	"net/http"
-	"strings"
-
 	"go_home/internal/httpresponse"
 	httpmiddleware "go_home/internal/middleware"
-	"go_home/internal/notification/domain/dto"
 	apperrors "go_home/pkg/errors"
 	"go_home/pkg/jwt"
+	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -60,7 +58,7 @@ func (h *Handler) Connect(c *gin.Context) {
 }
 
 func (h *Handler) Notify(c *gin.Context) {
-	var req dto.NotifyRequest
+	var req NotifyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpresponse.BindError(c, err)
 
@@ -74,7 +72,7 @@ func (h *Handler) Notify(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, dto.NotifyResponse{Delivered: delivered})
+	c.JSON(http.StatusOK, NotifyResponse{Delivered: delivered})
 }
 
 func bearerToken(header string) string {
