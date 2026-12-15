@@ -45,8 +45,13 @@ func (h *TransferEventHandler) Handle(_ context.Context, msg kafka.Message) {
 		return
 	}
 
+	log := h.log
+	if e.RequestID != "" {
+		log = log.With(zap.String("request_id", e.RequestID))
+	}
+
 	if e.EventID == uuid.Nil || e.FromUserID == uuid.Nil || e.ToUserID == uuid.Nil {
-		h.log.Warn("skip invalid transfer event",
+		log.Warn("skip invalid transfer event",
 			zap.Int32("partition", msg.Partition),
 			zap.Int64("offset", msg.Offset),
 		)
@@ -54,7 +59,7 @@ func (h *TransferEventHandler) Handle(_ context.Context, msg kafka.Message) {
 		return
 	}
 
-	log := h.log.With(
+	log = log.With(
 		zap.String("event_id", e.EventID.String()),
 		zap.String("from_user_id", e.FromUserID.String()),
 		zap.String("to_user_id", e.ToUserID.String()),
@@ -76,7 +81,7 @@ func (h *TransferEventHandler) Handle(_ context.Context, msg kafka.Message) {
 }
 
 func (h *TransferEventHandler) notify(log *logger.Logger, role string, userID uuid.UUID, text string) {
-	delivered, err := h.hub.sendNotification(userID.String(), NewNotificationEvent(text))
+	delivered, err := h.hub.sendNotification(log, userID.String(), NewNotificationEvent(text))
 	if err != nil {
 		log.Error("send transfer notification failed", zap.String("role", role), zap.Error(err))
 

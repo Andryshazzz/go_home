@@ -88,6 +88,7 @@ func (s *TransferService) publishCompleted(ctx context.Context, req entity.Trans
 		ToUserID:   req.ToUserID,
 		Amount:     req.Amount,
 		CreatedAt:  time.Now().UTC(),
+		RequestID:  logger.RequestIDFromContext(ctx),
 	}
 
 	if err := s.publisher.PublishTransferCompleted(context.WithoutCancel(ctx), e); err != nil {

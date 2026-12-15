@@ -65,7 +65,7 @@ func (h *Handler) Notify(c *gin.Context) {
 		return
 	}
 
-	delivered, err := h.hub.sendNotification(req.UserID, NewNotificationEvent(req.Message))
+	delivered, err := h.hub.sendNotification(httpmiddleware.LoggerFromGin(c), req.UserID, NewNotificationEvent(req.Message))
 	if err != nil {
 		httpresponse.Error(c, err)
 

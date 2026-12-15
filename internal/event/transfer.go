@@ -13,4 +13,5 @@ type TransferCompleted struct {
 	ToUserID   uuid.UUID       `json:"to_user_id"`
 	Amount     decimal.Decimal `json:"amount"`
 	CreatedAt  time.Time       `json:"created_at"`
+	RequestID  string          `json:"request_id,omitempty"`
 }

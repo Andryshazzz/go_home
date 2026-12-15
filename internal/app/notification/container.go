@@ -124,7 +124,7 @@ func (c *Container) initHTTPServer() error {
 		return fmt.Errorf("init jwt verifier: %w", err)
 	}
 
-	c.hub = ws.NewHub(c.logger)
+	c.hub = ws.NewHub()
 
 	server := httpserver.NewHTTPServer(
 		httpserver.Config{

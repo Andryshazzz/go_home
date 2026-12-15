@@ -26,8 +26,6 @@ const (
 var ErrHubClosed = errors.New("notification hub is closed")
 
 type Hub struct {
-	log *logger.Logger
-
 	mu     sync.RWMutex
 	closed bool
 	rooms  map[string]map[*client]struct{}
@@ -35,9 +33,8 @@ type Hub struct {
 	wg sync.WaitGroup
 }
 
-func NewHub(log *logger.Logger) *Hub {
+func NewHub() *Hub {
 	return &Hub{
-		log:   log,
 		rooms: make(map[string]map[*client]struct{}),
 	}
 }
@@ -50,6 +47,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string) error
 		return fmt.Errorf("accept websocket: %w", err)
 	}
 
+	log := logger.FromContext(r.Context())
 	c := newClient(userID, conn)
 
 	if !h.add(c) {
@@ -59,7 +57,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string) error
 	}
 	defer h.remove(c)
 
-	h.log.Debug("websocket connected", zap.String("user_id", userID))
+	log.Debug("websocket connected", zap.String("user_id", userID))
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -69,7 +67,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string) error
 		defer c.close()
 
 		err := c.readLoop(ctx)
-		h.log.Debug("websocket read stopped",
+		log.Debug("websocket read stopped",
 			zap.String("user_id", userID),
 			zap.Int("close_status", int(websocket.CloseStatus(err))),
 			zap.Error(err),
@@ -82,12 +80,12 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, userID string) error
 	cancel()
 	<-readDone
 
-	h.log.Debug("websocket disconnected", zap.String("user_id", userID), zap.Error(writeErr))
+	log.Debug("websocket disconnected", zap.String("user_id", userID), zap.Error(writeErr))
 
 	return nil
 }
 
-func (h *Hub) sendNotification(userID string, event Event) (int, error) {
+func (h *Hub) sendNotification(log *logger.Logger, userID string, event Event) (int, error) {
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return 0, fmt.Errorf("marshal event: %w", err)
@@ -102,7 +100,7 @@ func (h *Hub) sendNotification(userID string, event Event) (int, error) {
 		case c.send <- payload:
 			delivered++
 		default:
-			h.log.Warn("websocket send buffer full, closing connection", zap.String("user_id", userID))
+			log.Warn("websocket send buffer full, closing connection", zap.String("user_id", userID))
 			c.close()
 		}
 	}
