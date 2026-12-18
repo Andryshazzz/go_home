@@ -106,11 +106,31 @@ func (s *Service) GenerateTokenPair(subject, sessionID string) (*TokenPair, erro
 }
 
 func (s *Service) ParseAccess(token string) (*Claims, error) {
-	return s.parse(token, TypeAccess)
+	return parse(token, s.accessSecret, TypeAccess)
 }
 
 func (s *Service) ParseRefresh(token string) (*Claims, error) {
-	return s.parse(token, TypeRefresh)
+	return parse(token, s.refreshSecret, TypeRefresh)
+}
+
+type Verifier struct {
+	accessSecret []byte
+}
+
+func NewVerifier(accessSecret string) (*Verifier, error) {
+	if len(accessSecret) < minSecretLen {
+		return nil, fmt.Errorf(
+			"%w: access secret must be at least %d bytes",
+			ErrInvalidConfig,
+			minSecretLen,
+		)
+	}
+
+	return &Verifier{accessSecret: []byte(accessSecret)}, nil
+}
+
+func (v *Verifier) ParseAccess(token string) (*Claims, error) {
+	return parse(token, v.accessSecret, TypeAccess)
 }
 
 func (s *Service) AccessExpiration() time.Duration  { return s.accessExpiration }
@@ -150,16 +170,12 @@ func (s *Service) generate(
 	).SignedString(secret)
 }
 
-func (s *Service) parse(
+func parse(
 	tokenString string,
+	secret []byte,
 	want TokenType,
 ) (*Claims, error) {
 	claims := &Claims{}
-
-	secret := s.accessSecret
-	if want == TypeRefresh {
-		secret = s.refreshSecret
-	}
 
 	_, err := jwtlib.ParseWithClaims(
 		tokenString,

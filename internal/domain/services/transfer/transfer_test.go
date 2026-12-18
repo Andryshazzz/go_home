@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go_home/internal/domain/entity"
+	"go_home/internal/event"
 	apperrors "go_home/pkg/errors"
 	"go_home/pkg/logger"
 
@@ -101,10 +102,26 @@ func (t *fakeTx) WithinTx(ctx context.Context, fn func(ctx context.Context) erro
 	return nil
 }
 
+type fakePublisher struct {
+	events []event.TransferCompleted
+	err    error
+}
+
+func (p *fakePublisher) PublishTransferCompleted(_ context.Context, e event.TransferCompleted) error {
+	if p.err != nil {
+		return p.err
+	}
+
+	p.events = append(p.events, e)
+
+	return nil
+}
+
 type fixture struct {
 	svc          *TransferService
 	repo         *fakeRepo
 	tx           *fakeTx
+	publisher    *fakePublisher
 	payer, payee uuid.UUID
 }
 
@@ -115,13 +132,15 @@ func newFixture(payerBalance, payeeBalance string) *fixture {
 		payee: dec(payeeBalance),
 	}}
 	tx := &fakeTx{repo: repo}
+	publisher := &fakePublisher{}
 
 	return &fixture{
-		svc:   NewTransferService(tx, repo, &logger.Logger{Logger: zap.NewNop()}),
-		repo:  repo,
-		tx:    tx,
-		payer: payer,
-		payee: payee,
+		svc:       NewTransferService(tx, repo, publisher, &logger.Logger{Logger: zap.NewNop()}),
+		repo:      repo,
+		tx:        tx,
+		publisher: publisher,
+		payer:     payer,
+		payee:     payee,
 	}
 }
 
@@ -321,4 +340,56 @@ func TestTransfer_MoneyIsExact(t *testing.T) {
 	if sum := f.repo.balances[f.payer].Add(f.repo.balances[f.payee]); !sum.Equal(total) {
 		t.Errorf("the total changed: %s -> %s", total, sum)
 	}
+}
+
+func TestTransfer_PublishesEventAfterCommit(t *testing.T) {
+	f := newFixture("100.00", "5.00")
+
+	if _, err := f.transfer(dec("20.51")); err != nil {
+		t.Fatalf("transfer: %v", err)
+	}
+
+	if len(f.publisher.events) != 1 {
+		t.Fatalf("expected one event, got %d", len(f.publisher.events))
+	}
+
+	got := f.publisher.events[0]
+	if got.FromUserID != f.payer || got.ToUserID != f.payee || !got.Amount.Equal(dec("20.51")) || got.EventID == uuid.Nil {
+		t.Errorf("unexpected event: %+v", got)
+	}
+}
+
+func TestTransfer_NoEventWhenTransferFails(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(f *fixture)
+	}{
+		{"insufficient funds", func(f *fixture) { f.repo.balances[f.payer] = dec("1.00") }},
+		{"credit fails", func(f *fixture) { f.repo.creditErr = errors.New("boom") }},
+		{"commit fails", func(f *fixture) { f.tx.commitErr = errors.New("connection lost") }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture("100.00", "5.00")
+			tt.setup(f)
+
+			if _, err := f.transfer(dec("20.00")); err == nil {
+				t.Fatal("expected an error")
+			}
+			if len(f.publisher.events) != 0 {
+				t.Errorf("a rolled back transfer must not publish an event, got %d", len(f.publisher.events))
+			}
+		})
+	}
+}
+
+func TestTransfer_PublishFailureDoesNotFailTheTransfer(t *testing.T) {
+	f := newFixture("100.00", "5.00")
+	f.publisher.err = errors.New("kafka is down")
+
+	if _, err := f.transfer(dec("20.00")); err != nil {
+		t.Fatalf("a committed transfer must succeed even if publishing fails: %v", err)
+	}
+	f.balances(t, "80.00", "25.00")
 }

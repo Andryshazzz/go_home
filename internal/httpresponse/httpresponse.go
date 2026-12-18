@@ -5,7 +5,6 @@ import (
 	"strings"
 	"unicode"
 
-	"go_home/internal/domain/dto"
 	apperrors "go_home/pkg/errors"
 	"go_home/pkg/logger"
 
@@ -13,6 +12,12 @@ import (
 	"github.com/go-playground/validator/v10"
 	"go.uber.org/zap"
 )
+
+type ErrorResponse struct {
+	Error   string                 `json:"error"`
+	Message string                 `json:"message"`
+	Details []apperrors.FieldError `json:"details,omitempty"`
+}
 
 func Error(c *gin.Context, err error) {
 	status, body := build(c, err)
@@ -45,7 +50,7 @@ func BindError(c *gin.Context, err error) {
 	Error(c, apperrors.ErrInvalidArgument.WithDetails(details...))
 }
 
-func build(c *gin.Context, err error) (int, dto.ErrorResponse) {
+func build(c *gin.Context, err error) (int, ErrorResponse) {
 	appErr, ok := errors.AsType[apperrors.AppError](err)
 	if !ok {
 		appErr = apperrors.ErrInternal
@@ -55,7 +60,7 @@ func build(c *gin.Context, err error) (int, dto.ErrorResponse) {
 		_ = c.Error(err)
 	}
 
-	return appErr.HTTPCode, dto.ErrorResponse{
+	return appErr.HTTPCode, ErrorResponse{
 		Error:   appErr.Code,
 		Message: appErr.Message,
 		Details: appErr.Details,

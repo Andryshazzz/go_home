@@ -3,7 +3,7 @@ package main
 import (
 	"flag"
 	"go_home/config"
-	"go_home/internal/app"
+	"go_home/internal/app/user"
 	"log"
 )
 
@@ -16,15 +16,15 @@ import (
 // @in header
 // @name Authorization
 func main() {
-	configPath := flag.String("config", "./config/main.yaml", "path to config file")
+	configPath := flag.String("config", "./config/user.yaml", "path to config file")
 	flag.Parse()
 
-	cfg, err := config.NewConfig(*configPath)
+	cfg, err := config.NewUserConfig(*configPath)
 	if err != nil {
 		log.Fatalf("config error: %s", err)
 	}
 
-	if err := app.Run(cfg); err != nil {
+	if err := user.Run(cfg); err != nil {
 		log.Fatalf("app error: %s", err)
 	}
 }

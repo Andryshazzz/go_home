@@ -1,7 +1,7 @@
 package httpmiddleware
 
 import (
-	"go_home/internal/endpoint/controller/http/httpresponse"
+	"go_home/internal/httpresponse"
 	apperrors "go_home/pkg/errors"
 	"go_home/pkg/jwt"
 	"strings"
@@ -13,11 +13,15 @@ import (
 
 const userIDKey = "user_id"
 
-type JWTAuth struct {
-	jwtService *jwt.Service
+type AccessParser interface {
+	ParseAccess(token string) (*jwt.Claims, error)
 }
 
-func NewJWTAuth(jwtService *jwt.Service) *JWTAuth {
+type JWTAuth struct {
+	jwtService AccessParser
+}
+
+func NewJWTAuth(jwtService AccessParser) *JWTAuth {
 	return &JWTAuth{
 		jwtService: jwtService,
 	}

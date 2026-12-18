@@ -22,20 +22,15 @@ var (
 
 var bucketNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 
-func (c *Config) Validate() error {
+func (c *UserConfig) Validate() error {
 	var errs []error
 
 	add := func(key, env, format string, args ...any) {
-		errs = append(errs, fmt.Errorf("%s (env %s): %s", key, env, fmt.Sprintf(format, args...)))
+		errs = append(errs, fieldError(key, env, format, args...))
 	}
 
 	// HTTP
-	if err := validateAddr(c.HTTP.Addr); err != nil {
-		add("http.addr", "HTTP_ADDR", "%v", err)
-	}
-	if c.HTTP.ShutdownTimeout <= 0 {
-		add("http.shutdown_timeout", "HTTP_SHUTDOWN_TIMEOUT", "must be greater than zero (got %s)", c.HTTP.ShutdownTimeout)
-	}
+	errs = append(errs, validateHTTP(c.HTTP.Addr, c.HTTP.ShutdownTimeout, "")...)
 
 	// PostgreSQL
 	if strings.TrimSpace(c.Postgres.Host) == "" {
@@ -62,18 +57,10 @@ func (c *Config) Validate() error {
 	}
 
 	// Logger
-	if !slices.Contains(allowedLogLevels, strings.ToLower(c.Logger.Level)) {
-		add("logger.level", "LOGGER_LEVEL", "must be one of %s (got %q)",
-			strings.Join(allowedLogLevels, ", "), c.Logger.Level)
-	}
-	if strings.TrimSpace(c.Logger.Folder) == "" {
-		add("logger.folder", "LOGGER_FOLDER", "is required")
-	}
+	errs = append(errs, validateLogger(c.Logger.Level, c.Logger.Folder, "")...)
 
 	// JWT
-	if len(c.JWT.AccessSecret) < minJWTSecretLen {
-		add("jwt.access_secret", "JWT_ACCESS_SECRET", "must be at least %d bytes (got %d)", minJWTSecretLen, len(c.JWT.AccessSecret))
-	}
+	errs = append(errs, validateJWTAccessSecret(c.JWT.AccessSecret)...)
 
 	if len(c.JWT.RefreshSecret) < minJWTSecretLen {
 		add("jwt.refresh_secret", "JWT_REFRESH_SECRET", "must be at least %d bytes (got %d)", minJWTSecretLen, len(c.JWT.RefreshSecret))
@@ -127,6 +114,9 @@ func (c *Config) Validate() error {
 		add("redis.timeout", "REDIS_TIMEOUT", "must be greater than zero (got %s)", c.Redis.Timeout)
 	}
 
+	// Kafka
+	errs = append(errs, validateKafka(c.Kafka.Brokers, c.Kafka.Topic, c.Kafka.Timeout)...)
+
 	// Avatar cleanup
 	if _, err := cron.ParseStandard(c.AvatarCleanup.Schedule); err != nil {
 		add("avatar_cleanup.schedule", "AVATAR_CLEANUP_SCHEDULE",
@@ -144,6 +134,68 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func validateHTTP(addr string, shutdownTimeout time.Duration, envPrefix string) []error {
+	var errs []error
+
+	if err := validateAddr(addr); err != nil {
+		errs = append(errs, fieldError("http.addr", envPrefix+"HTTP_ADDR", "%v", err))
+	}
+	if shutdownTimeout <= 0 {
+		errs = append(errs, fieldError("http.shutdown_timeout", envPrefix+"HTTP_SHUTDOWN_TIMEOUT",
+			"must be greater than zero (got %s)", shutdownTimeout))
+	}
+
+	return errs
+}
+
+func validateLogger(level, folder, envPrefix string) []error {
+	var errs []error
+
+	if !slices.Contains(allowedLogLevels, strings.ToLower(level)) {
+		errs = append(errs, fieldError("logger.level", envPrefix+"LOGGER_LEVEL", "must be one of %s (got %q)",
+			strings.Join(allowedLogLevels, ", "), level))
+	}
+	if strings.TrimSpace(folder) == "" {
+		errs = append(errs, fieldError("logger.folder", envPrefix+"LOGGER_FOLDER", "is required"))
+	}
+
+	return errs
+}
+
+func validateKafka(brokers []string, topic string, timeout time.Duration) []error {
+	var errs []error
+
+	if len(brokers) == 0 {
+		errs = append(errs, fieldError("kafka.brokers", "KAFKA_BROKERS", "at least one broker is required"))
+	}
+	for _, broker := range brokers {
+		if err := validateAddr(broker); err != nil {
+			errs = append(errs, fieldError("kafka.brokers", "KAFKA_BROKERS", "broker %q: %v", broker, err))
+		}
+	}
+	if strings.TrimSpace(topic) == "" {
+		errs = append(errs, fieldError("kafka.topic", "KAFKA_TOPIC", "is required"))
+	}
+	if timeout <= 0 {
+		errs = append(errs, fieldError("kafka.timeout", "KAFKA_TIMEOUT", "must be greater than zero (got %s)", timeout))
+	}
+
+	return errs
+}
+
+func validateJWTAccessSecret(secret string) []error {
+	if len(secret) < minJWTSecretLen {
+		return []error{fieldError("jwt.access_secret", "JWT_ACCESS_SECRET",
+			"must be at least %d bytes (got %d)", minJWTSecretLen, len(secret))}
+	}
+
+	return nil
+}
+
+func fieldError(key, env, format string, args ...any) error {
+	return fmt.Errorf("%s (env %s): %s", key, env, fmt.Sprintf(format, args...))
 }
 
 func validateAddr(addr string) error {

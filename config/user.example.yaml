@@ -39,4 +39,11 @@ avatar_cleanup:
   schedule: "0 3 * * *"
   timezone: "UTC"
   retention: 168h
-  batch_size: 100 
+  batch_size: 100
+ 
+
+kafka:
+  brokers:
+    - "localhost:9092"
+  topic: "transfer.completed"
+  timeout: 5s

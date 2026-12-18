@@ -1,4 +1,4 @@
-package container
+package user
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	avatarhandler "go_home/internal/endpoint/controller/http/avatar"
 	profilehandler "go_home/internal/endpoint/controller/http/profile"
 	transferhandler "go_home/internal/endpoint/controller/http/transfer"
+	transferpublisher "go_home/internal/infrastructure/publisher/transfer"
 	authrepository "go_home/internal/infrastructure/repository/auth"
 	avatarrepository "go_home/internal/infrastructure/repository/avatar"
 	profilerepository "go_home/internal/infrastructure/repository/profile"
@@ -23,6 +24,7 @@ import (
 	"go_home/pkg/database"
 	httpserver "go_home/pkg/httpserver/server"
 	"go_home/pkg/jwt"
+	"go_home/pkg/kafka"
 	"go_home/pkg/logger"
 
 	"go_home/docs"
@@ -35,7 +37,7 @@ import (
 )
 
 type Container struct {
-	cfg            *config.Config
+	cfg            *config.UserConfig
 	logger         *logger.Logger
 	pool           *database.ConnectionPool
 	server         *httpserver.HTTPServer
@@ -59,6 +61,8 @@ type Container struct {
 
 	balanceRepository *transferrepository.TransferRepository
 	transferService   *transferservice.TransferService
+	transferPublisher *transferpublisher.TransferPublisher
+	kafkaProducer     *kafka.Producer
 	transferHandler   *transferhandler.TransferHTTPHandler
 
 	profileShutdownFn func(ctx context.Context) error
@@ -67,7 +71,7 @@ type Container struct {
 	loggerCloseFn     func()
 }
 
-func New(cfg *config.Config) *Container {
+func New(cfg *config.UserConfig) *Container {
 	return &Container{cfg: cfg}
 }
 
@@ -104,6 +108,14 @@ func (c *Container) Start(ctx context.Context) error {
 	}
 	c.logger.Info("redis ready",
 		zap.String("redis_addr", c.cfg.Redis.Addr),
+	)
+
+	if err := c.initKafka(); err != nil {
+		return fmt.Errorf("init kafka: %w", err)
+	}
+	c.logger.Info("kafka producer ready",
+		zap.Strings("brokers", c.cfg.Kafka.Brokers),
+		zap.String("topic", c.cfg.Kafka.Topic),
 	)
 
 	if err := c.initAvatarCleanup(); err != nil {
@@ -160,6 +172,10 @@ func (c *Container) Stop() {
 		if err := redisClose(); err != nil {
 			c.logger.Error("close redis failed", zap.Error(err))
 		}
+	}
+
+	if c.kafkaProducer != nil {
+		c.kafkaProducer.Close()
 	}
 
 	poolClose := c.poolCloseFn
@@ -251,6 +267,21 @@ func (c *Container) initRedis(ctx context.Context) error {
 	}
 
 	c.redis = client
+
+	return nil
+}
+
+func (c *Container) initKafka() error {
+	producer, err := kafka.NewProducer(kafka.ProducerConfig{
+		Brokers: c.cfg.Kafka.Brokers,
+		Topic:   c.cfg.Kafka.Topic,
+		Timeout: c.cfg.Kafka.Timeout,
+	})
+	if err != nil {
+		return err
+	}
+
+	c.kafkaProducer = producer
 
 	return nil
 }
@@ -486,11 +517,24 @@ func (c *Container) getBalanceRepository() *transferrepository.TransferRepositor
 	return c.balanceRepository
 }
 
+func (c *Container) getTransferPublisher() *transferpublisher.TransferPublisher {
+	if c.transferPublisher == nil {
+		if c.kafkaProducer == nil {
+			panic("kafka producer is not initialized: call initKafka before building the HTTP server")
+		}
+
+		c.transferPublisher = transferpublisher.NewTransferPublisher(c.kafkaProducer)
+	}
+
+	return c.transferPublisher
+}
+
 func (c *Container) getTransferService() *transferservice.TransferService {
 	if c.transferService == nil {
 		c.transferService = transferservice.NewTransferService(
 			c.getPool(),
 			c.getBalanceRepository(),
+			c.getTransferPublisher(),
 			c.getLogger(),
 		)
 	}

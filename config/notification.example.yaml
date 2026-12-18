@@ -1,0 +1,21 @@
+http:
+  addr: ":8081"
+  shutdown_timeout: 10s
+
+logger:
+  level: "DEBUG"
+  folder: "./out/logs/notification"
+
+jwt:
+  access_secret: "change-me"
+
+internal:
+  # Shared secret for POST /internal/notify, sent in the X-Service-Token header (min 32 bytes)
+  service_token: "change-me"
+
+kafka:
+  brokers:
+    - "localhost:9092"
+  topic: "transfer.completed"
+  group_id: "notification-service"
+  timeout: 5s
